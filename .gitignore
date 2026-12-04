@@ -6,3 +6,5 @@ data/*.db
 data/*.db.tmp
 data/backups/
 !data/.gitkeep
+
+.tools/
