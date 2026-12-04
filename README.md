@@ -24,7 +24,7 @@ internet, no Docker and no external database. The only local requirement is **No
 | Compliance | PAN required for cash ≥ ₹50,000 with `ABCDE1234F` validation; optional Rule 46(e) delivery-address enforcement |
 | Receipt vouchers | Advances (GST applies) and old-gold deposits (no GST), `RV/FY/0001` numbering |
 | Exports | Invoice PDF (triplicate), voucher PDF, GST summary PDF, Excel, GSTR-style JSON |
-| Tests | 17 automated tests covering auth, tenancy, GST, compliance, PDFs and roles |
+| Tests | 18 automated tests covering auth, tenancy, GST, compliance, PDFs and roles |
 | Audit | Basic audit log table for settings/invoice actions |
 
 **Not in this MVP (deliberately):** staff invitations by email, multi-store per user,
@@ -117,7 +117,7 @@ The next financial year starts again at `0001`. Editing an invoice keeps its num
 npm test
 ```
 
-Expected: **17 passing**. Tests use a throwaway database in your temp folder and an
+Expected: **18 passing**. Tests use a throwaway database in your temp folder and an
 in-process server, so they never touch your real data.
 
 ---
@@ -140,7 +140,8 @@ billerboard/
 ├── tests/api.test.js     # Automated API tests
 ├── docs/
 │   ├── POSTGRES_SCHEMA.sql   # Target hosted database schema
-│   └── LAUNCH_CHECKLIST.md   # What is done and what only you can do
+│   ├── LAUNCH_CHECKLIST.md   # What is done and what only you can do
+│   └── PUSH_TO_GITHUB.md     # Step-by-step GitHub upload for non-technical users
 ├── data/                 # Local SQLite database (git-ignored)
 ├── start.command         # Double-click launcher for macOS
 ├── .env.example
