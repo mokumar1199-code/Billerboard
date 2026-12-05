@@ -2,9 +2,22 @@
  * Billerboard SaaS MVP — auth, tenancy, and jewellery billing APIs.
  * Local dev uses embedded SQLite (node:sqlite). No internet needed to run.
  */
+const fs = require('fs');
+const path = require('path');
+
+// Minimal .env loader (no dependency). Existing process.env wins.
+const envFile = path.join(__dirname, '..', '.env');
+if (fs.existsSync(envFile)) {
+  fs.readFileSync(envFile, 'utf8').split(/\r?\n/).forEach((line) => {
+    const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+    if (!m || line.trim().startsWith('#')) return;
+    if (process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^['"]|['"]$/g, '');
+  });
+}
+
 const express = require('express');
 const cookieParser = require('cookie-parser');
-const path = require('path');
+const os = require('os');
 const db = require('./db');
 const gst = require('./lib/gst');
 const { invoicePDF, receiptVoucherPDF, gstReportPDF, gstExcel, gstJson } = require('./lib/exports');
@@ -23,6 +36,15 @@ app.use(express.static(path.join(__dirname, '..', 'public')));
 const clean = (v) => String(v ?? '').trim();
 const lower = (v) => clean(v).toLowerCase();
 const money = (v) => Math.round((Number(v) || 0) * 100) / 100;
+const rateValue = (v) => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0 || n > 1000000) {
+    const e = new Error('Rate must be between 0 and ₹10,00,000 per gram');
+    e.status = 400;
+    throw e;
+  }
+  return money(n);
+};
 const financialYear = (date) => gst.financialYear(date);
 
 function localDate(d = new Date()) {
@@ -44,12 +66,12 @@ function requireAuth(req, res, next) {
 function resolveOrg(req, res, next) {
   const requested = Number(req.query.org_id || req.body?.org_id || req.headers['x-org-id'] || 0);
   const member = requested
-    ? db.get(`SELECT m.*, o.name AS org_name FROM memberships m JOIN organizations o ON o.id=m.org_id
+    ? db.get(`SELECT m.*, o.name AS org_name, o.slug AS org_slug FROM memberships m JOIN organizations o ON o.id=m.org_id
               WHERE m.user_id=? AND m.org_id=? AND m.status='active'`, [req.user.id, requested])
-    : db.get(`SELECT m.*, o.name AS org_name FROM memberships m JOIN organizations o ON o.id=m.org_id
+    : db.get(`SELECT m.*, o.name AS org_name, o.slug AS org_slug FROM memberships m JOIN organizations o ON o.id=m.org_id
               WHERE m.user_id=? AND m.status='active' ORDER BY m.id LIMIT 1`, [req.user.id]);
   if (!member) return res.status(403).json({ error: 'No active store found for this account' });
-  req.org = { id: member.org_id, role: member.role, name: member.org_name };
+  req.org = { id: member.org_id, role: member.role, name: member.org_name, slug: member.org_slug };
   next();
 }
 
@@ -70,6 +92,140 @@ function setSessionCookie(res, token) {
 
 function settings(orgId) {
   return db.get('SELECT * FROM org_settings WHERE org_id=?', [orgId]);
+}
+
+/* ------------------------- rate portal helpers ------------------------ */
+const RATE_TZ = 'Asia/Kolkata';
+const RATE_SLOTS = [
+  { id: 'beginning', label: 'Beginning of day', time: '10:30' },
+  { id: 'afternoon', label: 'Afternoon', time: '14:30' },
+  { id: 'closing', label: 'Closing', time: '19:30' },
+];
+
+function istNowParts(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: RATE_TZ,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(date);
+  const get = (type) => parts.find((p) => p.type === type)?.value || '';
+  const hh = Number(get('hour')) % 24;
+  const mm = Number(get('minute'));
+  return {
+    day: `${get('year')}-${get('month')}-${get('day')}`,
+    time: `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`,
+    minutes: hh * 60 + mm,
+  };
+}
+
+function slotMinutes(time) {
+  const [h, m] = String(time).split(':').map(Number);
+  return h * 60 + m;
+}
+
+const RATE_SEED = [
+  ['Gold', '24K', 'Gold 24K (999)'], ['Gold', '22K', 'Gold 22K (916)'],
+  ['Gold', '18K', 'Gold 18K (750)'], ['Gold', '14K', 'Gold 14K (585)'], ['Gold', '9K', 'Gold 9K (375)'],
+  ['Silver', '999', 'Silver 999 (Pure)'], ['Silver', '925', 'Silver 925 (92.5%)'],
+  ['Silver', '80%', 'Silver 80% (handmade)'], ['Silver', '70%', 'Silver 70%'], ['Silver', '50%', 'Silver 50%'],
+];
+
+function ensureRateRows(orgId, userId) {
+  const t = new Date().toISOString();
+  RATE_SEED.forEach(([metal, purity, label]) => {
+    if (!db.get('SELECT id FROM metal_rates WHERE org_id=? AND metal=? AND purity=?', [orgId, metal, purity])) {
+      db.run('INSERT INTO metal_rates (org_id, metal, purity, label, rate_per_gram, updated_by, created_at, updated_at) VALUES (?,?,?,?,0,?,?,?)',
+        [orgId, metal, purity, label, userId, t, t]);
+    }
+  });
+}
+
+function rateRows(orgId) {
+  return db.all(`SELECT * FROM metal_rates WHERE org_id=?
+    ORDER BY CASE WHEN metal='Gold' THEN 0 ELSE 1 END,
+      CASE purity WHEN '24K' THEN 0 WHEN '22K' THEN 1 WHEN '18K' THEN 2 WHEN '14K' THEN 3 WHEN '9K' THEN 4
+        WHEN '999' THEN 5 WHEN '925' THEN 6 WHEN '80%' THEN 7 WHEN '70%' THEN 8 WHEN '50%' THEN 9 ELSE 10 END, id`,
+    [orgId]);
+}
+
+function rateMap(orgId) {
+  const map = {};
+  rateRows(orgId).forEach((r) => { map[`${r.metal}|${r.purity}`] = r; });
+  return map;
+}
+
+function baseRates(orgId) {
+  const map = rateMap(orgId);
+  return {
+    gold24k: Number(map['Gold|24K']?.rate_per_gram || 0),
+    silver999: Number(map['Silver|999']?.rate_per_gram || 0),
+  };
+}
+
+function publicRateData(orgId, slug) {
+  const base = baseRates(orgId);
+  const computed = [];
+  const goldRatios = { '24K': 1, '22K': 22 / 24, '18K': 18 / 24, '14K': 14 / 24, '9K': 9 / 24 };
+  const silverRatios = { '999': 1, '925': 0.925, '80%': 0.8, '70%': 0.7, '50%': 0.5 };
+  Object.entries(goldRatios).forEach(([purity, ratio]) => {
+    computed.push({ metal: 'Gold', purity, rate_per_gram: money(base.gold24k * ratio) });
+  });
+  Object.entries(silverRatios).forEach(([purity, ratio]) => {
+    computed.push({ metal: 'Silver', purity, rate_per_gram: money(base.silver999 * ratio) });
+  });
+  const updatedAt = rateRows(orgId).reduce((latest, r) => (r.updated_at > latest ? r.updated_at : latest), '');
+  return {
+    store: slug || '',
+    generated_at: new Date().toISOString(),
+    updated_at: updatedAt,
+    base,
+    rates: computed,
+    note: 'Public read-only rate feed. Product prices are not published.',
+  };
+}
+
+function rateSyncInfo() {
+  const dir = clean(process.env.MOJERAZZ_SITE_DIR || '');
+  if (!dir) return { configured: false, note: 'Set MOJERAZZ_SITE_DIR to auto-write rates.json into the website.' };
+  const targets = [path.join(dir, 'rates.json')];
+  const publish = path.join(dir, 'publish', 'rates.json');
+  if (fs.existsSync(path.dirname(publish))) targets.push(publish);
+  return {
+    configured: true,
+    directory: dir,
+    files: targets,
+    exists: targets.filter((f) => fs.existsSync(f)),
+  };
+}
+
+function writeSiteRateSnapshot(orgId, slug) {
+  const info = rateSyncInfo();
+  if (!info.configured) return info;
+  const payload = JSON.stringify(publicRateData(orgId, slug), null, 2) + '\n';
+  const written = [];
+  info.files.forEach((target) => {
+    const tmp = `${target}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, payload, { encoding: 'utf8', mode: 0o644 });
+    fs.renameSync(tmp, target);
+    written.push(target);
+  });
+  return { ...info, written, ok: true };
+}
+
+function pendingRateReminders(orgId) {
+  const now = istNowParts();
+  return RATE_SLOTS.map((slot) => {
+    const row = db.get('SELECT * FROM rate_reminders WHERE org_id=? AND day=? AND slot=?', [orgId, now.day, slot.id]);
+    let status = row?.status || 'pending';
+    let due = now.minutes >= slotMinutes(slot.time);
+    if (status === 'snoozed' && row?.snoozed_until && Date.parse(row.snoozed_until) > Date.now()) due = false;
+    if (status === 'done' || status === 'nochange') due = false;
+    return {
+      id: slot.id, label: slot.label, time: slot.time, status, due,
+      snoozed_until: row?.snoozed_until || null,
+      note: row?.note || '',
+    };
+  });
 }
 
 function nextDocumentNo(orgId, docType, prefix, date) {
@@ -184,6 +340,25 @@ app.post('/api/auth/password-reset/confirm', (req, res) => {
 
 app.get('/api/health', (req, res) => res.json({ ok: true, app: 'Billerboard', date: localDate() }));
 
+/* ----------------------- public read-only rate feed --------------------- */
+/* No auth, no customer data, no write access. Safe to mirror into the
+   static MOJERAZZ site as rates.json. */
+app.use('/api/public', (req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  if (req.method === 'OPTIONS') return res.status(204).end();
+  next();
+});
+
+app.get('/api/public/rates/:slug', (req, res) => {
+  const slug = clean(req.params.slug);
+  const org = db.get('SELECT id, name, slug FROM organizations WHERE slug=? AND is_active=1', [slug]);
+  if (!org) return res.status(404).json({ error: 'Store not found' });
+  res.setHeader('Cache-Control', 'public, max-age=60');
+  res.json(publicRateData(org.id, org.slug));
+});
+
 /* ---------------------------- protected APIs ---------------------------- */
 
 app.use('/api', requireAuth, resolveOrg);
@@ -236,15 +411,104 @@ app.delete('/api/customers/:id', requireRole('owner', 'admin'), (req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/rates', (req, res) => res.json(db.all('SELECT * FROM metal_rates WHERE org_id=? ORDER BY CASE WHEN metal=\'Gold\' THEN 0 ELSE 1 END, id', [req.org.id])));
-app.put('/api/rates', (req, res) => {
-  const list = Array.isArray(req.body?.rates) ? req.body.rates : (Array.isArray(req.body) ? req.body : []);
-  list.forEach((r) => {
-    if (r.id == null) return;
-    db.run('UPDATE metal_rates SET rate_per_gram=?, updated_by=?, updated_at=? WHERE org_id=? AND id=?',
-      [money(r.rate_per_gram), req.user.id, db.now(), req.org.id, r.id]);
+app.get('/api/rates', (req, res) => {
+  ensureRateRows(req.org.id, req.user.id);
+  res.json(rateRows(req.org.id));
+});
+
+/* Owner-only rate edit. Enter base rates once; every purity is derived. */
+app.put('/api/rates', requireRole('owner', 'admin'), (req, res) => {
+  ensureRateRows(req.org.id, req.user.id);
+  const b = req.body || {};
+  const hasBase = b.gold24k !== undefined || b.silver999 !== undefined;
+  const t = db.now();
+
+  if (hasBase) {
+    const gold24 = rateValue(b.gold24k);
+    const silver999 = rateValue(b.silver999);
+    const ratios = {
+      'Gold|24K': 1, 'Gold|22K': 22 / 24, 'Gold|18K': 18 / 24, 'Gold|14K': 14 / 24, 'Gold|9K': 9 / 24,
+      'Silver|999': 1, 'Silver|925': 0.925, 'Silver|80%': 0.8, 'Silver|70%': 0.7, 'Silver|50%': 0.5,
+    };
+    db.run('BEGIN');
+    try {
+      Object.entries(ratios).forEach(([key, ratio]) => {
+        const [metal, purity] = key.split('|');
+        const value = metal === 'Gold' ? gold24 * ratio : silver999 * ratio;
+        db.run('UPDATE metal_rates SET rate_per_gram=?, updated_by=?, updated_at=? WHERE org_id=? AND metal=? AND purity=?',
+          [money(value), req.user.id, t, req.org.id, metal, purity]);
+      });
+      db.run('COMMIT');
+    } catch (e) { db.run('ROLLBACK'); throw e; }
+    db.audit(req.org.id, req.user.id, 'rates.updated_base', 'metal_rates', req.org.id,
+      `gold24k=${gold24}, silver999=${silver999}`, req.ip);
+  } else {
+    const list = Array.isArray(b.rates) ? b.rates : (Array.isArray(b) ? b : []);
+    list.forEach((r) => {
+      if (r.id == null) return;
+      db.run('UPDATE metal_rates SET rate_per_gram=?, updated_by=?, updated_at=? WHERE org_id=? AND id=?',
+        [money(r.rate_per_gram), req.user.id, t, req.org.id, r.id]);
+    });
+    db.audit(req.org.id, req.user.id, 'rates.updated_manual', 'metal_rates', req.org.id, '', req.ip);
+  }
+
+  const now = istNowParts();
+  const elapsed = RATE_SLOTS.filter((s) => now.minutes >= slotMinutes(s.time));
+  const slotsToClose = elapsed.length ? elapsed : [RATE_SLOTS[0]];
+  slotsToClose.forEach((slot) => {
+    db.run(`INSERT INTO rate_reminders (org_id, day, slot, status, snoozed_until, note, updated_by, updated_at)
+            VALUES (?,?,?,'done',NULL,'Rates updated',?,?)
+            ON CONFLICT(org_id, day, slot) DO UPDATE SET status='done', snoozed_until=NULL, note='Rates updated', updated_by=excluded.updated_by, updated_at=excluded.updated_at`,
+      [req.org.id, now.day, slot.id, req.user.id, t]);
   });
-  res.json(db.all('SELECT * FROM metal_rates WHERE org_id=? ORDER BY id', [req.org.id]));
+
+  let sync = { configured: false };
+  try { sync = writeSiteRateSnapshot(req.org.id, req.org.slug); }
+  catch (e) { sync = { configured: true, ok: false, error: e.message }; }
+
+  res.json({ rates: rateRows(req.org.id), sync });
+});
+
+app.get('/api/rate-reminders', (req, res) => {
+  res.json({
+    timezone: RATE_TZ,
+    slots: RATE_SLOTS,
+    reminders: pendingRateReminders(req.org.id),
+    lastUpdated: rateRows(req.org.id).reduce((latest, r) => (r.updated_at > latest ? r.updated_at : latest), ''),
+    sync: rateSyncInfo(),
+  });
+});
+
+app.post('/api/rate-reminders/:slot/action', requireRole('owner', 'admin'), (req, res) => {
+  const slot = RATE_SLOTS.find((s) => s.id === req.params.slot);
+  if (!slot) return res.status(400).json({ error: 'Unknown reminder slot' });
+  const action = clean(req.body?.action);
+  if (!['snooze', 'nochange', 'done'].includes(action)) return res.status(400).json({ error: 'Unknown action' });
+  const now = istNowParts();
+  let status = 'pending';
+  let snoozedUntil = null;
+  let note = '';
+
+  if (action === 'snooze') {
+    status = 'snoozed';
+    const minutes = Number(req.body?.minutes) || 60;
+    snoozedUntil = new Date(Date.now() + minutes * 60 * 1000).toISOString();
+    note = `Snoozed ${minutes} minutes`;
+  } else if (action === 'nochange') {
+    status = 'nochange';
+    note = 'No change needed';
+  } else {
+    status = 'done';
+    note = 'Marked done';
+  }
+
+  db.run(`INSERT INTO rate_reminders (org_id, day, slot, status, snoozed_until, note, updated_by, updated_at)
+          VALUES (?,?,?,?,?,?,?,?)
+          ON CONFLICT(org_id, day, slot) DO UPDATE SET status=excluded.status, snoozed_until=excluded.snoozed_until,
+            note=excluded.note, updated_by=excluded.updated_by, updated_at=excluded.updated_at`,
+    [req.org.id, now.day, slot.id, status, snoozedUntil, note, req.user.id, db.now()]);
+  db.audit(req.org.id, req.user.id, `rates.reminder_${action}`, 'rate_reminders', req.org.id, `${slot.id} ${note}`, req.ip);
+  res.json({ ok: true, reminders: pendingRateReminders(req.org.id) });
 });
 
 app.get('/api/items', (req, res) => res.json(db.all('SELECT * FROM items WHERE org_id=? AND is_active=1 ORDER BY metal, purity, name', [req.org.id])));

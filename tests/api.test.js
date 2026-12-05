@@ -12,7 +12,10 @@ const os = require('node:os');
 const path = require('node:path');
 
 const dbFile = path.join(os.tmpdir(), `billerboard-test-${process.pid}-${Date.now()}.db`);
+const siteDir = path.join(os.tmpdir(), `billerboard-site-${process.pid}-${Date.now()}`);
+fs.mkdirSync(siteDir, { recursive: true });
 process.env.BB_DB_FILE = dbFile;
+process.env.MOJERAZZ_SITE_DIR = siteDir;
 
 let server;
 let base;
@@ -80,6 +83,7 @@ after(() => {
   if (server) server.close();
   try { fs.unlinkSync(dbFile); } catch { /* ignore */ }
   try { fs.unlinkSync(dbFile + '.tmp'); } catch { /* ignore */ }
+  try { fs.rmSync(siteDir, { recursive: true, force: true }); } catch { /* ignore */ }
 });
 
 let ownerOrgId = null;
@@ -102,7 +106,7 @@ test('signup creates user, organisation, settings and seeded master data', async
   const items = await owner.req('GET', '/api/items');
   assert.equal(items.data.length, 16);
   const rates = await owner.req('GET', '/api/rates');
-  assert.equal(rates.data.length, 6);
+  assert.equal(rates.data.length, 10);
 });
 
 test('duplicate email and short password are rejected', async () => {
@@ -145,7 +149,57 @@ test('store settings and rate card can be updated', async () => {
     rates: rates.map((r, i) => ({ id: r.id, rate_per_gram: i === 0 ? 7200 : 6600 })),
   });
   assert.equal(updated.status, 200);
-  assert.equal(updated.data[0].rate_per_gram, 7200);
+  assert.equal(updated.data.rates[0].rate_per_gram, 7200);
+});
+
+test('owner base rates auto-convert all purities and sync the website feed', async () => {
+  const put = await owner.req('PUT', '/api/rates', { gold24k: 7500, silver999: 150 });
+  assert.equal(put.status, 200, JSON.stringify(put.data));
+  assert.equal(put.data.sync.ok, true);
+
+  const list = (await owner.req('GET', '/api/rates')).data;
+  const rateFor = (metal, purity) => list.find((r) => r.metal === metal && r.purity === purity).rate_per_gram;
+  assert.equal(rateFor('Gold', '24K'), 7500);
+  assert.equal(rateFor('Gold', '22K'), 6875);
+  assert.equal(rateFor('Gold', '18K'), 5625);
+  assert.equal(rateFor('Gold', '14K'), 4375);
+  assert.equal(rateFor('Gold', '9K'), 2812.5);
+  assert.equal(rateFor('Silver', '999'), 150);
+  assert.equal(rateFor('Silver', '925'), 138.75);
+  assert.equal(rateFor('Silver', '80%'), 120);
+  assert.equal(rateFor('Silver', '70%'), 105);
+  assert.equal(rateFor('Silver', '50%'), 75);
+
+  const feed = await owner.req('GET', '/api/public/rates/mohit-jewellers');
+  assert.equal(feed.status, 200);
+  assert.equal(feed.data.base.gold24k, 7500);
+  assert.equal(feed.data.base.silver999, 150);
+  assert.equal(feed.data.rates.find((r) => r.purity === '22K').rate_per_gram, 6875);
+  assert.match(feed.headers.get('access-control-allow-origin') || '', /\*/);
+
+  const snapshot = JSON.parse(fs.readFileSync(path.join(siteDir, 'rates.json'), 'utf8'));
+  assert.equal(snapshot.base.gold24k, 7500);
+  assert.equal(snapshot.note.includes('Product prices are not published'), true);
+});
+
+test('rate reminders can be snoozed or marked no-change', async () => {
+  const initial = await owner.req('GET', '/api/rate-reminders');
+  assert.equal(initial.status, 200);
+  assert.equal(initial.data.slots.length, 3);
+  assert.equal(initial.data.reminders.length, 3);
+
+  const nochange = await owner.req('POST', '/api/rate-reminders/beginning/action', { action: 'nochange' });
+  assert.equal(nochange.status, 200);
+  assert.equal(nochange.data.reminders.find((r) => r.id === 'beginning').status, 'nochange');
+
+  const snooze = await owner.req('POST', '/api/rate-reminders/afternoon/action', { action: 'snooze', minutes: 30 });
+  assert.equal(snooze.status, 200);
+  const afternoon = snooze.data.reminders.find((r) => r.id === 'afternoon');
+  assert.equal(afternoon.status, 'snoozed');
+  assert.ok(afternoon.snoozed_until);
+
+  const bad = await owner.req('POST', '/api/rate-reminders/closing/action', { action: 'unknown' });
+  assert.equal(bad.status, 400);
 });
 
 test('customer create, update and list are tenant scoped', async () => {
@@ -275,6 +329,9 @@ test('staff role can create invoices but cannot delete', async () => {
 
   const del = await staff.req('DELETE', `/api/invoices/1?org_id=${ownerOrgId}`);
   assert.equal(del.status, 403);
+
+  const rateEdit = await staff.req('PUT', `/api/rates?org_id=${ownerOrgId}`, { gold24k: 9999, silver999: 999 });
+  assert.equal(rateEdit.status, 403);
 });
 
 test('password reset request and confirm change the password', async () => {

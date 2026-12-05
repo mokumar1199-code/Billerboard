@@ -19,16 +19,32 @@ internet, no Docker and no external database. The only local requirement is **No
 | Accounts | Email + password signup/login/logout, 14-day sessions, password reset tokens |
 | Tenancy | Each account owns one store; every row is scoped by `org_id`; roles `owner` / `admin` / `staff` / `accountant` |
 | Store setup | Name, address, GSTIN, PAN, bank, UPI, invoice prefix, terms, signatory, default GST rate |
-| Master data | 16-item starter catalogue, 6 daily metal rates (gold 24K/22K/18K/14K, silver 999/925), customers |
+| Master data | 16-item starter catalogue, 10 daily metal rates (gold 24K/22K/18K/14K/9K, silver 999/925/80%/70%/50%), customers |
 | Invoices | GST-compliant invoice numbers (`PREFIX/FY/0001`), CGST+SGST or IGST, discounts, old-gold adjustment, round-off |
 | Compliance | PAN required for cash ≥ ₹50,000 with `ABCDE1234F` validation; optional Rule 46(e) delivery-address enforcement |
 | Receipt vouchers | Advances (GST applies) and old-gold deposits (no GST), `RV/FY/0001` numbering |
 | Exports | Invoice PDF (triplicate), voucher PDF, GST summary PDF, Excel, GSTR-style JSON |
-| Tests | 18 automated tests covering auth, tenancy, GST, compliance, PDFs and roles |
-| Audit | Basic audit log table for settings/invoice actions |
+| Tests | 20 automated tests covering auth, tenancy, GST, compliance, PDFs, roles, rate conversion, reminders and public feed |
+| Rate portal | Owner-only base-rate entry, auto purity conversion, 3 in-portal reminders (10:30 / 14:30 / 19:30 IST), snooze / no-change, audit log, read-only public feed |
+| Audit | Basic audit log table for settings/invoice/rate actions |
 
 **Not in this MVP (deliberately):** staff invitations by email, multi-store per user,
 payments/subscriptions, object storage, hosted Postgres, email delivery for reset links.
+
+### Rate portal and MOJERAZZ sync
+
+- Open **Items & Rates** while logged in as owner/admin.
+- Enter only the two base rates: **gold 24K** and **silver 999**. Billerboard derives
+  gold 22K/18K/14K/9K and silver 925/80%/70%/50% with fixed purity ratios.
+- Three reminders appear inside the logged-in portal at **10:30, 14:30 and 19:30 IST**.
+  Each can be **snoozed 30 min / 1 hr** or marked **No change**. Optional desktop
+  alerts can be enabled from the Rate reminders card while the portal tab is open.
+- The read-only feed is `/api/public/rates/<store-slug>`. It contains only metal
+  rates, never customer data or product prices.
+- If `MOJERAZZ_SITE_DIR` points at the MOJERAZZ website folder, saving base rates
+  writes `rates.json` into both the website and its `publish/` copy. The public
+  estimator reads that file. If Billerboard is hosted later, set the website's
+  `store.rateFeedUrl` to the hosted feed URL and allow that origin in the CSP.
 
 ---
 

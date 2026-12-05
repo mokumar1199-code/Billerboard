@@ -310,6 +310,19 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_audit_org ON audit_logs(org_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS rate_reminders (
+  org_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  slot TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','snoozed','done','nochange')),
+  snoozed_until TEXT,
+  note TEXT DEFAULT '',
+  updated_by INTEGER REFERENCES users(id),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (org_id, day, slot)
+);
+CREATE INDEX IF NOT EXISTS idx_rate_reminders_org_day ON rate_reminders(org_id, day);
 `;
 
 const DEFAULT_RATES = [
@@ -317,8 +330,12 @@ const DEFAULT_RATES = [
   ['Gold', '22K', 'Gold 22K (916)'],
   ['Gold', '18K', 'Gold 18K (750)'],
   ['Gold', '14K', 'Gold 14K (585)'],
+  ['Gold', '9K', 'Gold 9K (375)'],
   ['Silver', '999', 'Silver 999 (Pure)'],
-  ['Silver', '925', 'Silver 925 (Sterling)'],
+  ['Silver', '925', 'Silver 925 (92.5%)'],
+  ['Silver', '80%', 'Silver 80% (handmade)'],
+  ['Silver', '70%', 'Silver 70%'],
+  ['Silver', '50%', 'Silver 50%'],
 ];
 
 const DEFAULT_ITEMS = [

@@ -9,7 +9,10 @@
     filters: { invFrom: '', invTo: '', invQ: '', vFrom: '', vTo: '', rFrom: '', rTo: '' },
     customers: [], items: [], rates: [], invoice: null,
     invoiceLines: [], voucher: null,
+    reminders: null, rateSlots: [],
   };
+  let reminderTimer = null;
+  let lastReminderKey = '';
 
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const rs = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -116,14 +119,17 @@
     const store = await api('/api/store');
     S.settings = store.settings; S.org = store.org;
     await loadMaster();
+    startReminderTimer();
+    refreshReminders();
     return true;
   }
 
   async function loadMaster() {
-    const [customers, items, rates] = await Promise.all([
-      api('/api/customers'), api('/api/items'), api('/api/rates'),
+    const [customers, items, rates, reminders] = await Promise.all([
+      api('/api/customers'), api('/api/items'), api('/api/rates'), api('/api/rate-reminders'),
     ]);
-    S.customers = customers; S.items = items; S.rates = rates;
+    S.customers = customers; S.items = items; S.rates = rates.rates || rates;
+    S.reminders = reminders; S.rateSlots = reminders.slots || [];
   }
 
   /* --------------------------- app shell ----------------------------- */
@@ -162,6 +168,63 @@
       <a href="#" data-nav="settings" style="font-weight:700">Store Settings</a> before creating real invoices.</div>`;
   }
 
+  function rateReminderBanner() {
+    if (!S.reminders || !['owner','admin'].includes(S.org?.role)) return '';
+    const due = (S.reminders.reminders || []).filter((r) => r.due);
+    if (!due.length) return '';
+    const r = due[0];
+    const more = due.length > 1 ? ` (+${due.length - 1} more)` : '';
+    return `<div class="alert warn" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <b>🔔 Rate reminder: ${esc(r.label)} (${esc(r.time)} IST)${esc(more)}</b>
+      <span class="muted small">Check today's gold/silver rates and update if needed. (This reminder appears inside the logged-in portal.)</span>
+      <button class="btn sm gold" data-nav="items">Update rates</button>
+      <button class="btn sm" data-rem-action="snooze" data-rem-slot="${esc(r.id)}" data-minutes="30">Snooze 30 min</button>
+      <button class="btn sm" data-rem-action="snooze" data-rem-slot="${esc(r.id)}" data-minutes="60">Snooze 1 hr</button>
+      <button class="btn sm ghost" data-rem-action="nochange" data-rem-slot="${esc(r.id)}">No change</button>
+    </div>`;
+  }
+
+  async function handleReminderAction(btn) {
+    const slot = btn.dataset.remSlot;
+    const action = btn.dataset.remAction;
+    const minutes = Number(btn.dataset.minutes) || 60;
+    try {
+      await api(`/api/rate-reminders/${encodeURIComponent(slot)}/action`, {
+        method: 'POST', body: { action, minutes },
+      });
+      const reminders = await api('/api/rate-reminders');
+      S.reminders = reminders; S.rateSlots = reminders.slots || [];
+      flash(action === 'snooze' ? `Snoozed for ${minutes} minutes` : 'Reminder cleared');
+      await render();
+    } catch (e) { flash(e.message, 'err'); }
+  }
+
+  async function refreshReminders() {
+    if (!S.user || !['owner', 'admin'].includes(S.org?.role)) return;
+    try {
+      const reminders = await api('/api/rate-reminders');
+      S.reminders = reminders; S.rateSlots = reminders.slots || [];
+      const due = (reminders.reminders || []).filter((r) => r.due);
+      const key = due.map((r) => `${r.id}:${r.status}`).join('|');
+      if (due.length && key !== lastReminderKey) {
+        lastReminderKey = key;
+        flash(`Rate check due: ${due.map((r) => r.label).join(', ')}`);
+        if ('Notification' in window && Notification.permission === 'granted') {
+          new Notification('MOJERAZZ rate check', {
+            body: `${due.map((r) => r.label).join(', ')} — update the rate portal if needed.`,
+          });
+        }
+      }
+      if (!due.length) lastReminderKey = '';
+      if (S.view === 'dashboard' || S.view === 'items') render();
+    } catch { /* stay silent; the portal remains usable */ }
+  }
+
+  function startReminderTimer() {
+    if (reminderTimer) return;
+    reminderTimer = setInterval(refreshReminders, 60 * 1000);
+  }
+
   /* --------------------------- dashboard ----------------------------- */
   async function viewDashboard() {
     const to = today(), from = monthStart();
@@ -172,6 +235,7 @@
     const recent = invs.slice(0, 8);
     shell(`
       ${setupBanner()}
+      ${rateReminderBanner()}
       <div class="grid g4" style="margin-bottom:18px">
         <div class="stat"><div class="label">Invoices this month</div><div class="value">${invs.length}</div></div>
         <div class="stat"><div class="label">Invoiced value</div><div class="value">${rs(sum(invs, 'total_amount'))}</div></div>
@@ -199,10 +263,12 @@
       </div>`, 'Overview');
     bindNavLinks();
     root.querySelectorAll('[data-pdf]').forEach((b) => b.onclick = () => downloadPDF(b.dataset.kind, b.dataset.pdf));
+    root.querySelectorAll('[data-rem-action]').forEach((b) => b.onclick = () => handleReminderAction(b));
   }
 
   function bindNavLinks() {
     root.querySelectorAll('[data-nav]').forEach((a) => a.onclick = (e) => { e.preventDefault(); S.editId = null; nav(a.dataset.nav, a.dataset.sub || 'list'); });
+    root.querySelectorAll('[data-rem-action]').forEach((b) => b.onclick = () => handleReminderAction(b));
   }
 
   function downloadPDF(kind, id) {
@@ -594,20 +660,75 @@
   }
 
   /* --------------------------- items & rates ------------------------- */
+  function rateOf(metal, purity) {
+    const r = S.rates.find((x) => x.metal === metal && x.purity === purity);
+    return Number(r?.rate_per_gram || 0);
+  }
+
+  function renderRateTable(baseGold, baseSilver) {
+    const gold = [
+      ['24K', 1], ['22K', 22 / 24], ['18K', 18 / 24], ['14K', 14 / 24], ['9K', 9 / 24],
+    ];
+    const silver = [
+      ['999', 1], ['925', 0.925], ['80%', 0.8], ['70%', 0.7], ['50%', 0.5],
+    ];
+    const row = (metal, purity, ratio, base) => `<tr><td>${metal}</td><td>${purity}</td><td class="num">${rs(base * ratio)}</td></tr>`;
+    return `
+      <div class="grid g2" style="margin-top:16px">
+        <div><h3 style="margin-top:0">Gold</h3><div class="table-wrap"><table><thead><tr><th>Metal</th><th>Purity</th><th class="num">₹/g</th></tr></thead><tbody>${gold.map(([p, r]) => row('Gold', p, r, baseGold)).join('')}</tbody></table></div></div>
+        <div><h3 style="margin-top:0">Silver</h3><div class="table-wrap"><table><thead><tr><th>Metal</th><th>Purity</th><th class="num">₹/g</th></tr></thead><tbody>${silver.map(([p, r]) => row('Silver', p, r, baseSilver)).join('')}</tbody></table></div></div>
+      </div>`;
+  }
+
   async function viewItems() {
+    const canEdit = ['owner','admin'].includes(S.org?.role);
+    const reminders = S.reminders || { reminders: [], slots: S.rateSlots || [] };
+    const baseGold = rateOf('Gold', '24K');
+    const baseSilver = rateOf('Silver', '999');
+    const due = (reminders.reminders || []).filter((r) => r.due);
+
     shell(`
       ${setupBanner()}
-      <div class="card"><h2>Today's rate card (₹ per gram)</h2>
-        <p class="muted small">Rates autofill when you choose a catalogue item on a new invoice. Update them whenever the market rate changes.</p>
+      ${rateReminderBanner()}
+      <div class="card">
+        <h2>Owner rate portal</h2>
+        <p class="muted small">Set base rates once. Billerboard auto-converts gold 24K/22K/18K/14K/9K and silver 999/925/80%/70%/50%. MOJERAZZ reads the same read-only feed.</p>
         <div class="grid g3">
-          ${S.rates.map((r) => `<div><label>${esc(r.label || `${r.metal} ${r.purity}`)}</label><input type="number" step="0.01" data-rate="${r.id}" value="${r.rate_per_gram}" /></div>`).join('')}
+          <div><label>Base gold 24K (₹/g)</label><input type="number" step="0.01" id="baseGold24k" value="${baseGold}" ${canEdit ? '' : 'disabled'}></div>
+          <div><label>Base silver 999 (₹/g)</label><input type="number" step="0.01" id="baseSilver999" value="${baseSilver}" ${canEdit ? '' : 'disabled'}></div>
+          <div><label>Public rate feed (read-only)</label><input readonly id="rateFeedPath" value="/api/public/rates/${esc(S.org?.slug || 'store')}" onclick="this.select()"></div>
         </div>
-        <div style="margin-top:14px"><button class="btn gold" id="saveRates">💾 Save today's rates</button></div>
+        <div style="margin-top:14px" class="row-actions">
+          ${canEdit ? '<button class="btn gold" id="saveBaseRates">💾 Save base rates</button>' : '<span class="muted small">Only owner/admin can edit rates.</span>'}
+          <button class="btn ghost" id="copyRateFeed">Copy feed URL</button>
+          <button class="btn ghost" id="exportRatesJson">Export rates.json for website</button>
+        </div>
+        <p class="muted small" style="margin-top:10px">This feed contains only metal rates. No customer data, no product prices, no write access.</p>
+        <div id="rateCalcWrap">${renderRateTable(baseGold, baseSilver)}</div>
       </div>
+
+      <div class="card">
+        <h2>Rate reminders (IST)</h2>
+        <p class="muted small">Three checks each day: beginning 10:30, afternoon 14:30, closing 19:30. Snooze hides the reminder on this portal until the snooze expires.</p>
+        ${'Notification' in window && Notification.permission === 'default' ? '<button class="btn sm ghost" id="enableNotifications" style="margin-bottom:12px">Enable desktop alerts</button>' : ''}
+        <div class="table-wrap"><table><thead><tr><th>Slot</th><th>Time</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>
+          ${(reminders.reminders || []).map((r) => `<tr>
+            <td>${esc(r.label)}</td><td class="mono">${esc(r.time)} IST</td>
+            <td><b>${esc(r.status)}</b>${r.snoozed_until ? `<div class="muted small">until ${new Date(r.snoozed_until).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})}</div>` : ''}</td>
+            <td class="muted small">${esc(r.note || '')}</td>
+            <td class="row-actions">${canEdit ? `
+              <button class="btn sm" data-rem-action="snooze" data-rem-slot="${esc(r.id)}" data-minutes="30">Snooze 30m</button>
+              <button class="btn sm" data-rem-action="snooze" data-rem-slot="${esc(r.id)}" data-minutes="60">Snooze 1h</button>
+              <button class="btn sm ghost" data-rem-action="nochange" data-rem-slot="${esc(r.id)}">No change</button>` : ''}</td>
+          </tr>`).join('')}
+        </tbody></table></div>
+        ${due.length ? `<div class="alert warn" style="margin-top:12px"><b>${due.length} reminder${due.length > 1 ? 's' : ''} due now.</b> Update rates or mark no change.</div>` : '<p class="muted small" style="margin-top:12px">No reminder due right now.</p>'}
+      </div>
+
       <div class="card"><h2>Catalogue (${S.items.length} items)</h2>
         <div class="table-wrap"><table><thead><tr><th>Name</th><th>Metal</th><th>Purity</th><th>HSN</th><th>Default making</th><th>GST %</th><th></th></tr></thead><tbody>
         ${S.items.map((it) => `<tr><td>${esc(it.name)}</td><td>${esc(it.metal)}</td><td>${esc(it.purity)}</td><td class="mono">${esc(it.hsn)}</td><td>${rs(it.making_charge)} ${it.making_charge_type === 'percent' ? '%' : ''}</td><td>${it.gst_rate}%</td>
-          <td>${['owner','admin'].includes(S.org?.role) ? `<button class="btn sm danger" data-idel="${it.id}">Remove</button>` : ''}</td></tr>`).join('')}
+          <td>${canEdit ? `<button class="btn sm danger" data-idel="${it.id}">Remove</button>` : ''}</td></tr>`).join('')}
         </tbody></table></div>
         <h3>Add an item</h3>
         <div class="grid g4">
@@ -619,11 +740,56 @@
         </div>
         <div style="margin-top:12px"><button class="btn gold" id="addItem">＋ Add item</button> <span id="iErr" class="small" style="color:var(--danger)"></span></div>
       </div>`, 'Items & Rates');
-    document.getElementById('saveRates').onclick = async () => {
-      const rates = S.rates.map((r) => ({ id: r.id, rate_per_gram: Number(document.querySelector(`[data-rate="${r.id}"]`).value) || 0 }));
-      await api('/api/rates', { method: 'PUT', body: { rates } });
-      flash("Today's rates saved"); await loadMaster(); nav('items');
+
+    const recalc = () => {
+      const g = Number(val('baseGold24k')) || 0;
+      const s = Number(val('baseSilver999')) || 0;
+      const wrap = document.getElementById('rateCalcWrap');
+      if (wrap) wrap.innerHTML = renderRateTable(g, s);
     };
+    document.getElementById('baseGold24k')?.addEventListener('input', recalc);
+    document.getElementById('baseSilver999')?.addEventListener('input', recalc);
+
+    document.getElementById('copyRateFeed')?.addEventListener('click', async () => {
+      const path = `/api/public/rates/${S.org?.slug || ''}`;
+      const url = location.origin + path;
+      try { await navigator.clipboard.writeText(url); flash('Rate feed URL copied'); }
+      catch { prompt('Copy this feed URL:', url); }
+    });
+
+    document.getElementById('exportRatesJson')?.addEventListener('click', async () => {
+      try {
+        const data = await api(`/api/public/rates/${S.org?.slug || ''}`);
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'rates.json';
+        a.click();
+        URL.revokeObjectURL(a.href);
+        flash('rates.json exported — copy it to the MOJERAZZ website folder');
+      } catch (e) { flash(e.message, 'err'); }
+    });
+
+    document.getElementById('enableNotifications')?.addEventListener('click', async () => {
+      const permission = await Notification.requestPermission();
+      flash(permission === 'granted' ? 'Desktop alerts enabled' : 'Desktop alerts not enabled');
+      nav('items');
+    });
+
+    root.querySelectorAll('[data-rem-action]').forEach((b) => b.onclick = () => handleReminderAction(b));
+
+    if (canEdit) {
+      document.getElementById('saveBaseRates').onclick = async () => {
+        try {
+          const result = await api('/api/rates', { method: 'PUT', body: { gold24k: num('baseGold24k'), silver999: num('baseSilver999') } });
+          const synced = result?.sync?.ok;
+          flash(synced
+            ? 'Base rates saved, purities recalculated and website rates.json synced'
+            : 'Base rates saved and purities recalculated — website rates.json was not synced');
+          await loadMaster(); nav('items');
+        } catch (e) { flash(e.message, 'err'); }
+      };
+    }
     document.getElementById('addItem').onclick = async () => {
       const err = document.getElementById('iErr'); err.textContent = '';
       if (!val('nItemName')) return err.textContent = 'Item name is required';

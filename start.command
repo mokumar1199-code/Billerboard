@@ -3,6 +3,13 @@
 # Starts Billerboard locally and opens it in the default browser.
 cd "$(dirname "$0")"
 
+# Local-only settings (e.g. the MOJERAZZ website folder for rate sync).
+if [ -f .env ]; then
+  set -a
+  . ./.env
+  set +a
+fi
+
 # Prefer a bundled Node runtime if one exists, otherwise use the system Node.
 for candidate in "$PWD/.tools/node/bin" "../jewellery-billing/.tools/node/bin" "/opt/homebrew/bin" "/usr/local/bin"; do
   if [ -x "$candidate/node" ]; then export PATH="$candidate:$PATH"; break; fi
