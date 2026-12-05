@@ -6,13 +6,18 @@
 #
 # Values come from environment variables set in the Render dashboard:
 #   LITESTREAM_BUCKET            Backblaze B2 bucket name
-#   LITESTREAM_S3_ENDPOINT       e.g. s3.us-west-004.backblazeb2.com
+#   LITESTREAM_S3_ENDPOINT       e.g. s3.us-east-005.backblazeb2.com
 #   LITESTREAM_ACCESS_KEY_ID     B2 application key ID
 #   LITESTREAM_SECRET_ACCESS_KEY B2 application key
+#   LITESTREAM_S3_REGION         derived from the endpoint by start-render.sh
+#
+# The endpoint and region go in the URL query on purpose: Litestream v0.5.19's
+# restore path ignores LITESTREAM_S3_ENDPOINT from the environment and would
+# otherwise look the bucket up on Amazon S3.
 #
 # Litestream expands ${VARS} automatically in this file.
 
 dbs:
   - path: data/billerboard.db
     replica:
-      url: s3://${LITESTREAM_BUCKET}/billerboard
+      url: s3://${LITESTREAM_BUCKET}/billerboard?endpoint=${LITESTREAM_S3_ENDPOINT}&region=${LITESTREAM_S3_REGION}
