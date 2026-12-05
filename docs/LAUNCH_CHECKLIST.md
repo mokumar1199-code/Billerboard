@@ -19,8 +19,11 @@ check so you always know where you are.
 - [x] Receipt vouchers: advances (with GST) and old gold (no GST)
 - [x] Invoice PDF (triplicate), voucher PDF, GST summary PDF, Excel export, GST JSON export
 - [x] Audit log table for settings/invoice/rate changes
-- [x] 20 automated tests (`npm test`) — all passing
+- [x] 21 automated tests (`npm test`) — all passing
+- [x] Security headers (CSP, HSTS, frame denial) and auth rate limiting
 - [x] Free hosted deployment config: Render blueprint + Litestream backups to Backblaze B2
+- [x] **Live beta deployed:** <https://billerboard.onrender.com>
+- [x] Restore drill passed: redeployed twice, invoice and login survived via B2 restore
 - [x] Local run instructions and double-click launcher (`start.command`)
 
 ---
@@ -33,75 +36,35 @@ check so you always know where you are.
 
 ### Step 1 — GitHub account and repository
 
-**Why:** GitHub is where the code lives and how the free hosting service will deploy it.
-
-1. Create a free account at <https://github.com> (if you don't have one).
-2. Create a new **empty** repository named **Billerboard**.
-3. Choose **Private** for now.
-4. Do **not** add a README, .gitignore or license (the repo already has them).
-
-**Done when:** you can see the empty `Billerboard` repository page.
-**Then tell me:** the repository URL (e.g. `https://github.com/yourname/Billerboard`).
-
-I will then give you two copy-paste commands to push the local code. If you install
-GitHub Desktop, you can also drag the `billerboard` folder into it and click Publish.
+**Status: done** — code is pushed to `mokumar1199-code/Billerboard` (`main`).
 
 ### Step 2 — Decide the public web address
 
-Options:
-
-- **Free beta address** (e.g. `billerboard.onrender.com`) — zero cost, fine for private beta.
-- **Own domain** (e.g. `billerboard.in`) — about ₹700–1,200/year; better for trust and branding.
-
-**Done when:** you decide "free address for now" or "I bought a domain".
-**Then tell me:** which one, and the domain name if you bought one.
+**Status: done for now** — using the free address <https://billerboard.onrender.com>.
+A custom domain can be added later without changing the app.
 
 ### Step 3 — Hosting + backup accounts
 
-Free-tier choices for the beta (no credit card needed):
-
-| Service | What for | Free tier |
-|---|---|---|
-| **Render** | Runs the Billerboard web app | Yes (sleeps when idle) |
-| **Backblaze B2** | Private off-site backup of the SQLite database | Yes (first 10 GB) |
-| **Resend** or **Brevo** | Sends verify/reset emails (later step) | Yes (limited) |
-
-Steps:
-
-1. Create a Render account at <https://render.com> using your GitHub login.
-2. Create a Backblaze account at <https://www.backblaze.com/sign-up/cloud-storage>
-   (no card required), make a **private** bucket, and create an application key for it.
-3. Create a Resend account at <https://resend.com> (you can add the real email later).
-
-**Done when:** the Render and Backblaze dashboards exist.
-**Then tell me:** "accounts created". I will give you the exact bucket settings and the
-four values to paste into Render (you paste them, not me).
+**Status: Render and Backblaze done.** Render runs the app; B2 stores the private
+database backup. Resend/Brevo is still needed for Step 5 (password-reset emails).
 
 ### Step 4 — Deploy from GitHub
 
-Once step 1 is done and code is pushed:
+**Status: done and verified.** The service is **Live**, health checks pass, data
+survives redeploys, and PDF/Excel/JSON exports work.
 
-1. In Render: **New + → Blueprint**, connect the **Billerboard** repo, click **Apply**.
-2. Render reads `render.yaml` automatically (build, start, health check, Node 24).
-3. Paste the four `LITESTREAM_*` values when Render asks for them.
-4. Wait for the first deploy (5–10 minutes).
-
-**Done when:** Render shows a live URL and the login page opens.
-**Then tell me:** the live URL so I can check the deployment with you.
-
-> The free filesystem is wiped on every restart. Litestream restores the database from
-> B2 before the app starts, so invoices survive deploys and sleep/wake cycles.
-
-### Step 5 — Email for password resets
+### Step 5 — Email for password resets (next)
 
 Production deliberately **does not** return the reset token in the API response (local
 development still does, so the flow can be tested). For real users, reset links must be
 emailed once this step is done.
 
-1. In Resend, verify a sending domain or use their test sender during beta.
-2. Give me the verified "from" address (e.g. `no-reply@billerboard.in`).
-3. I will wire the reset/verification emails into the app.
-4. You paste the API key into Render's environment variables.
+1. Create a free **Brevo** account at <https://www.brevo.com> (or Resend at
+   <https://resend.com>).
+2. Verify your sending email address or domain.
+3. Give me the verified "from" address (e.g. `no-reply@billerboard.in`).
+4. I will wire the reset emails into the app.
+5. You paste the API key into Render's **Environment** page (never into chat).
 
 **Done when:** a password-reset email actually arrives in a test inbox.
 
@@ -158,7 +121,6 @@ Tell me which to do next and I will implement it:
 - Async large-report generation (for years with thousands of invoices)
 - Object storage for logo/signature (instead of database text)
 - Automated restore drill for the B2 backups
-- GitHub Actions CI (run `npm test` on every push)
 - SQLite → Postgres importer when a store outgrows the single-instance beta
 - Printable A5/A4 invoice layout options
 - WhatsApp share summary (a `wa.me` link is intentional; no file injection)
