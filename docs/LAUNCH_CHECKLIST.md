@@ -9,6 +9,7 @@ check so you always know where you are.
 ## Part 1 — Already done (the MVP in this folder)
 
 - [x] Email + password signup, login, logout, password reset tokens
+- [x] Forgot-password screen, reset email templates (Brevo or Resend), and reset page
 - [x] One store per account, with owner/admin/staff/accountant roles
 - [x] Every record is scoped to the logged-in store (tenant isolation)
 - [x] Store setup page (shop, GSTIN, PAN, bank, UPI, invoice prefix, terms, signatory)
@@ -19,7 +20,7 @@ check so you always know where you are.
 - [x] Receipt vouchers: advances (with GST) and old gold (no GST)
 - [x] Invoice PDF (triplicate), voucher PDF, GST summary PDF, Excel export, GST JSON export
 - [x] Audit log table for settings/invoice/rate changes
-- [x] 21 automated tests (`npm test`) — all passing
+- [x] 23 automated tests (`npm test`) — all passing
 - [x] Security headers (CSP, HSTS, frame denial) and auth rate limiting
 - [x] Free hosted deployment config: Render blueprint + Litestream backups to Backblaze B2
 - [x] **Live beta deployed:** <https://billerboard.onrender.com>
@@ -55,16 +56,21 @@ survives redeploys, and PDF/Excel/JSON exports work.
 
 ### Step 5 — Email for password resets (next)
 
-Production deliberately **does not** return the reset token in the API response (local
-development still does, so the flow can be tested). For real users, reset links must be
-emailed once this step is done.
+The app now has the **Forgot password?** screen and the reset email template. It only
+needs a sending account.
 
-1. Create a free **Brevo** account at <https://www.brevo.com> (or Resend at
-   <https://resend.com>).
-2. Verify your sending email address or domain.
-3. Give me the verified "from" address (e.g. `no-reply@billerboard.in`).
-4. I will wire the reset emails into the app.
-5. You paste the API key into Render's **Environment** page (never into chat).
+1. Create a free **Brevo** account at <https://www.brevo.com> (300 emails/day).
+2. Verify your sending address: **Senders, Domains & Dedicated IPs → Senders →
+   Add a sender**, then click the link in the verification email.
+3. Create an API key: **SMTP & API → API Keys → Generate a new API key**.
+4. In Render → **billerboard** → **Environment**, add:
+   - `APP_BASE_URL` = `https://billerboard.onrender.com`
+   - `MAIL_FROM` = your verified sender address
+   - `MAIL_FROM_NAME` = `Billerboard`
+   - `BREVO_API_KEY` = the API key (paste it here, never into chat)
+5. Save. Render redeploys. `/api/health` should show `"email":true`.
+6. Log out, click **Forgot password?**, and confirm the email arrives and the link
+   opens the **Choose a new password** screen.
 
 **Done when:** a password-reset email actually arrives in a test inbox.
 

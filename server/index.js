@@ -22,6 +22,7 @@ const db = require('./db');
 const gst = require('./lib/gst');
 const { invoicePDF, receiptVoucherPDF, gstReportPDF, gstExcel, gstJson } = require('./lib/exports');
 const { securityHeaders, rateLimit } = require('./lib/security');
+const { emailConfigured, sendMail, passwordResetEmail } = require('./lib/mailer');
 const { version: APP_VERSION } = require('../package.json');
 
 const app = express();
@@ -52,6 +53,12 @@ const financialYear = (date) => gst.financialYear(date);
 
 function localDate(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function appBaseUrl(req) {
+  const configured = String(process.env.APP_BASE_URL || '').trim();
+  const base = configured || `${req.protocol}://${req.get('host')}`;
+  return base.replace(/\/+$/, '');
 }
 
 function sendError(res, err, status = 400) {
@@ -325,17 +332,20 @@ app.get('/api/auth/me', (req, res) => {
   res.json({ user, organizations: orgs });
 });
 
-app.post('/api/auth/password-reset/request', authLimiter, (req, res) => {
+app.post('/api/auth/password-reset/request', authLimiter, async (req, res) => {
   const user = db.get('SELECT * FROM users WHERE email_normalized=?', [lower(req.body?.email)]);
-  if (!user) return res.json({ ok: true, message: 'If the email exists, a reset link has been created.' });
+  if (!user) return res.json({ ok: true, message: 'If the email exists, a reset link has been sent.' });
   const token = db.createToken();
   db.run('INSERT INTO email_tokens (user_id, token_type, token_hash, expires_at, created_at) VALUES (?,?,?,?,?)',
     [user.id, 'reset', db.hashSecret(token), new Date(Date.now() + 60 * 60 * 1000).toISOString(), db.now()]);
-  const payload = { ok: true, message: 'If the email exists, a reset link has been created.' };
+  const link = `${appBaseUrl(req)}/?reset=${encodeURIComponent(token)}`;
+  const mail = passwordResetEmail({ name: user.name, link });
+  await sendMail({ to: user.email, ...mail });
+  const payload = { ok: true, message: 'If the email exists, a reset link has been sent.' };
   // Never expose the reset token on the hosted service. Local development keeps
-  // it so the flow can be tested before transactional email is wired up.
+  // it so the flow can be tested before an email provider is configured.
   if (process.env.NODE_ENV !== 'production') {
-    payload.message = 'Reset token created (development only).';
+    payload.message = 'Reset link created (development only).';
     payload.dev_token = token;
   }
   res.json(payload);
@@ -366,6 +376,7 @@ app.get('/api/health', (req, res) => {
     commit: (process.env.RENDER_GIT_COMMIT || '').slice(0, 7) || null,
     date: localDate(),
     database,
+    email: emailConfigured(),
   });
 });
 
@@ -782,7 +793,8 @@ app.use((err, req, res, next) => {
 if (require.main === module) {
   app.listen(PORT, () => {
     console.log(`\n  Billerboard MVP running at http://localhost:${PORT}`);
-    console.log(`  Database: ${db.DB_FILE}\n`);
+    console.log(`  Database: ${db.DB_FILE}`);
+    console.log(`  Email: ${emailConfigured() ? 'configured' : 'not configured (password reset links will not be sent)'}\n`);
   });
 }
 

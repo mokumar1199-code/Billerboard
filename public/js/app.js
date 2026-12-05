@@ -5,7 +5,7 @@
   const root = document.getElementById('root');
   const S = {
     user: null, orgs: [], org: null, settings: null, view: 'dashboard',
-    authMode: 'login', sub: 'list', editId: null, flash: null,
+    authMode: 'login', resetToken: null, sub: 'list', editId: null, flash: null,
     filters: { invFrom: '', invTo: '', invQ: '', vFrom: '', vTo: '', rFrom: '', rTo: '' },
     customers: [], items: [], rates: [], invoice: null,
     invoiceLines: [], voucher: null,
@@ -57,6 +57,53 @@
   /* --------------------------- auth screen --------------------------- */
   function renderAuth() {
     const signup = S.authMode === 'signup';
+    const forgot = S.authMode === 'forgot';
+    const reset = S.authMode === 'reset';
+
+    let body = '';
+    if (forgot) {
+      body = `
+        <h2>Reset your password</h2>
+        <p class="sub">Enter your account email. If it matches a store, we will send a reset link.</p>
+        <form id="forgotForm">
+          <label>Email address *</label><input id="aEmail" type="email" required placeholder="you@example.com" autocomplete="email" />
+          <div class="hint" id="authErr" style="color:var(--danger)"></div>
+          <div class="hint" id="authMsg" style="color:var(--ok)"></div>
+          <button class="btn gold" style="width:100%;margin-top:18px" type="submit">Send reset link</button>
+        </form>
+        <p class="hint" style="margin-top:16px;text-align:center"><button type="button" class="linkbtn" data-auth="login">Back to log in</button></p>`;
+    } else if (reset) {
+      body = `
+        <h2>Choose a new password</h2>
+        <p class="sub">Set a new password for your Billerboard account.</p>
+        <form id="resetForm">
+          <label>New password *</label><input id="aPass" type="password" required minlength="8" placeholder="At least 8 characters" autocomplete="new-password" />
+          <label>Confirm new password *</label><input id="aPass2" type="password" required minlength="8" autocomplete="new-password" />
+          <div class="hint" id="authErr" style="color:var(--danger)"></div>
+          <button class="btn gold" style="width:100%;margin-top:18px" type="submit">Save new password</button>
+        </form>
+        <p class="hint" style="margin-top:16px;text-align:center">This link is valid for 1 hour.<br><button type="button" class="linkbtn" data-auth="login">Back to log in</button></p>`;
+    } else {
+      body = `
+        <h2>${signup ? 'Create your account' : 'Welcome back'}</h2>
+        <p class="sub">${signup ? 'Set up your store in one step.' : 'Log in to your Billerboard store.'}</p>
+        <form id="authForm">
+          ${signup ? `
+            <label>Your name</label><input id="aName" placeholder="e.g. Mohit Kumar" />
+            <label>Shop / store name *</label><input id="aShop" required placeholder="e.g. Mohit Jewellers" />
+          ` : ''}
+          <label>Email address *</label><input id="aEmail" type="email" required placeholder="you@example.com" autocomplete="email" />
+          <div style="display:flex;justify-content:space-between;align-items:baseline">
+            <label>Password *</label>
+            ${signup ? '' : '<button type="button" class="linkbtn" id="forgotBtn">Forgot password?</button>'}
+          </div>
+          <input id="aPass" type="password" required minlength="8" placeholder="At least 8 characters" autocomplete="${signup ? 'new-password' : 'current-password'}" />
+          ${signup ? '<p class="hint">You will be the owner of this store. You can add staff later.</p>' : ''}
+          <div class="hint" id="authErr" style="color:var(--danger)"></div>
+          <button class="btn gold" style="width:100%;margin-top:18px" type="submit">${signup ? 'Create account' : 'Log in'}</button>
+        </form>`;
+    }
+
     root.innerHTML = `
       <div class="auth-wrap">
         <div class="auth-side">
@@ -71,28 +118,62 @@
           </ul>
         </div>
         <div class="auth-main"><div class="auth-card">
-          <div class="auth-tabs">
+          ${reset ? '' : `<div class="auth-tabs">
             <button class="${signup ? 'ghost' : ''}" data-auth="login">Log in</button>
             <button class="${signup ? '' : 'ghost'}" data-auth="signup">Create account</button>
-          </div>
-          <h2>${signup ? 'Create your account' : 'Welcome back'}</h2>
-          <p class="sub">${signup ? 'Set up your store in one step.' : 'Log in to your Billerboard store.'}</p>
-          <form id="authForm">
-            ${signup ? `
-              <label>Your name</label><input id="aName" placeholder="e.g. Mohit Kumar" />
-              <label>Shop / store name *</label><input id="aShop" required placeholder="e.g. Mohit Jewellers" />
-            ` : ''}
-            <label>Email address *</label><input id="aEmail" type="email" required placeholder="you@example.com" autocomplete="email" />
-            <label>Password *</label><input id="aPass" type="password" required minlength="8" placeholder="At least 8 characters" autocomplete="${signup ? 'new-password' : 'current-password'}" />
-            ${signup ? '<p class="hint">You will be the owner of this store. You can add staff later.</p>' : ''}
-            <div class="hint" id="authErr" style="color:var(--danger)"></div>
-            <button class="btn gold" style="width:100%;margin-top:18px" type="submit">${signup ? 'Create account' : 'Log in'}</button>
-          </form>
+          </div>`}
+          ${body}
           <p class="hint" style="margin-top:16px;text-align:center">Private beta · Free to use · Your data stays in your store</p>
         </div></div>
       </div>`;
-    root.querySelectorAll('[data-auth]').forEach((b) => b.onclick = () => { S.authMode = b.dataset.auth; renderAuth(); });
-    document.getElementById('authForm').onsubmit = async (e) => {
+
+    root.querySelectorAll('[data-auth]').forEach((b) => b.onclick = () => {
+      S.authMode = b.dataset.auth;
+      S.resetToken = null;
+      history.replaceState({}, '', '/');
+      renderAuth();
+    });
+
+    const forgotBtn = document.getElementById('forgotBtn');
+    if (forgotBtn) forgotBtn.onclick = () => { S.authMode = 'forgot'; renderAuth(); };
+
+    const forgotForm = document.getElementById('forgotForm');
+    if (forgotForm) forgotForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById('authErr');
+      const msgEl = document.getElementById('authMsg');
+      errEl.textContent = ''; msgEl.textContent = '';
+      try {
+        const data = await api('/api/auth/password-reset/request', { method: 'POST', body: { email: val('aEmail') } });
+        msgEl.textContent = data.message || 'If the email exists, a reset link has been sent.';
+        if (data.dev_token) {
+          const link = document.createElement('a');
+          link.href = `/?reset=${encodeURIComponent(data.dev_token)}`;
+          link.textContent = ' Open development reset link';
+          msgEl.appendChild(link);
+        }
+      } catch (err) { errEl.textContent = err.message; }
+    };
+
+    const resetForm = document.getElementById('resetForm');
+    if (resetForm) resetForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById('authErr');
+      errEl.textContent = '';
+      if (val('aPass') !== val('aPass2')) { errEl.textContent = 'Passwords do not match.'; return; }
+      try {
+        await api('/api/auth/password-reset/confirm', { method: 'POST', body: { token: S.resetToken, password: val('aPass') } });
+        S.resetToken = null;
+        S.authMode = 'login';
+        history.replaceState({}, '', '/');
+        renderAuth();
+        flash('Password updated. Please log in.');
+      } catch (err) { errEl.textContent = err.message; }
+    };
+
+    const authForm = document.getElementById('authForm');
+    if (!authForm) return;
+    authForm.onsubmit = async (e) => {
       e.preventDefault();
       document.getElementById('authErr').textContent = '';
       try {
@@ -903,6 +984,12 @@
 
   (async function start() {
     try {
+      const resetToken = new URLSearchParams(location.search).get('reset');
+      if (resetToken) {
+        S.resetToken = resetToken;
+        S.authMode = 'reset';
+        return renderAuth();
+      }
       const loggedIn = await bootstrap();
       if (!loggedIn) renderAuth();
       else await render();

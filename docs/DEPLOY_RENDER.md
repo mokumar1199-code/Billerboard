@@ -180,7 +180,37 @@ Then confirm the backup is running:
 
 ---
 
-## Part D — How updates work
+## Part D — Enable password-reset emails (one time)
+
+The app is ready to send reset emails; it just needs a sending account.
+
+1. Create a free **Brevo** account at <https://www.brevo.com> (300 emails/day free).
+2. In Brevo, verify the address you will send from:
+   **Senders, Domains & Dedicated IPs → Senders → Add a sender**. Open the
+   verification email and click the link.
+3. Create an API key: **SMTP & API → API Keys → Generate a new API key**.
+   Copy it — Brevo may show it only once.
+4. In Render → **billerboard** → **Environment**, add:
+
+   | Key | Value |
+   |---|---|
+   | `APP_BASE_URL` | `https://billerboard.onrender.com` |
+   | `MAIL_FROM` | the address you verified in Brevo |
+   | `MAIL_FROM_NAME` | `Billerboard` |
+   | `BREVO_API_KEY` | the Brevo API key |
+
+5. Click **Save Changes**. Render redeploys automatically.
+6. Open `https://billerboard.onrender.com/api/health`. It should now include
+   `"email":true`.
+7. Log out, click **Forgot password?**, enter your account email, and confirm the
+   email arrives and the link opens the **Choose a new password** screen.
+
+> Never paste the API key into chat. Put it directly into Render's environment page.
+> To use Resend instead of Brevo, set `RESEND_API_KEY` and `MAIL_FROM` instead.
+
+---
+
+## Part E — How updates work
 
 1. I push changes to the GitHub repository (or you upload them).
 2. Render detects the push and redeploys automatically.
@@ -202,6 +232,8 @@ Nothing is stored only on Render's temporary disk.
 | Log says `no such host` / DNS error | Wrong endpoint | Copy the endpoint from the bucket page exactly, e.g. `s3.us-west-004.backblazeb2.com` |
 | Health check fails / `database: false` | Database could not restore | Open **Logs**; verify the four values, then **Manual Deploy** |
 | Site takes ~1 minute on first visit | Render free sleeps when idle | Expected on the free plan; keep the tab open or use a free uptime pinger |
+| Reset email never arrives | Sender not verified, API key missing, or health shows `"email":false` | Recheck **Part D**; check spam too |
+| `"email":false` on `/api/health` | `MAIL_FROM`, `BREVO_API_KEY` or `RESEND_API_KEY` is missing in Render | Add the values in Render → Environment and redeploy |
 | "Cannot GET /" | Still building | Wait for status **Live** and refresh |
 | Invoice disappears after a restart | Litestream not configured | Check the four env values and that the log shows `replicating to` |
 

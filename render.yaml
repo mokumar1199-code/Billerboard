@@ -21,6 +21,14 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: APP_BASE_URL
+        value: https://billerboard.onrender.com
+      - key: MAIL_FROM
+        sync: false
+      - key: MAIL_FROM_NAME
+        value: Billerboard
+      - key: BREVO_API_KEY
+        sync: false
       - key: LITESTREAM_BUCKET
         sync: false
       - key: LITESTREAM_S3_ENDPOINT

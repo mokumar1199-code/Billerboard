@@ -133,6 +133,47 @@ test('unauthenticated API access is blocked and health works', async () => {
   assert.equal(health.headers.get('x-frame-options'), 'DENY');
   assert.match(health.headers.get('content-security-policy') || '', /default-src 'self'/);
   assert.match(health.headers.get('content-security-policy') || '', /frame-ancestors 'none'/);
+  assert.equal(typeof health.data.email, 'boolean');
+});
+
+test('password reset email has a one-hour link and escaped name', () => {
+  const { passwordResetEmail } = require('../server/lib/mailer');
+  const mail = passwordResetEmail({ name: 'A & B', link: 'https://example.com/?reset=abc123' });
+  assert.match(mail.subject, /Reset your Billerboard password/);
+  assert.match(mail.text, /1 hour/);
+  assert.match(mail.html, /A &amp; B/);
+  assert.match(mail.html, /reset=abc123/);
+});
+
+test('mailer posts a reset email to Brevo without exposing the key', async () => {
+  const mailer = require('../server/lib/mailer');
+  const saved = {
+    key: process.env.BREVO_API_KEY,
+    from: process.env.MAIL_FROM,
+    fetch: global.fetch,
+  };
+  process.env.BREVO_API_KEY = 'test-brevo-key';
+  process.env.MAIL_FROM = 'no-reply@example.com';
+  let captured = null;
+  global.fetch = async (url, opts) => {
+    captured = { url: String(url), opts };
+    return { ok: true, status: 200, text: async () => '' };
+  };
+  try {
+    const mail = mailer.passwordResetEmail({ name: 'Test', link: 'https://example.com/?reset=token1' });
+    const result = await mailer.sendMail({ to: 'user@example.com', ...mail });
+    assert.deepEqual(result, { sent: true, provider: 'brevo' });
+    assert.match(captured.url, /^https:\/\/api\.brevo\.com\/v3\/smtp\/email$/);
+    assert.equal(captured.opts.headers['api-key'], 'test-brevo-key');
+    const body = JSON.parse(captured.opts.body);
+    assert.equal(body.sender.email, 'no-reply@example.com');
+    assert.equal(body.to[0].email, 'user@example.com');
+    assert.match(body.htmlContent, /reset=token1/);
+  } finally {
+    global.fetch = saved.fetch;
+    if (saved.key === undefined) delete process.env.BREVO_API_KEY; else process.env.BREVO_API_KEY = saved.key;
+    if (saved.from === undefined) delete process.env.MAIL_FROM; else process.env.MAIL_FROM = saved.from;
+  }
 });
 
 test('rate limiter blocks requests above the limit', () => {
