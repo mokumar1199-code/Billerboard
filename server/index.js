@@ -21,6 +21,7 @@ const os = require('os');
 const db = require('./db');
 const gst = require('./lib/gst');
 const { invoicePDF, receiptVoucherPDF, gstReportPDF, gstExcel, gstJson } = require('./lib/exports');
+const { version: APP_VERSION } = require('../package.json');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3300);
@@ -347,7 +348,14 @@ app.post('/api/auth/password-reset/confirm', (req, res) => {
 app.get('/api/health', (req, res) => {
   let database = false;
   try { database = Number(db.get('SELECT 1 AS ok')?.ok) === 1; } catch { /* reported below */ }
-  res.status(database ? 200 : 500).json({ ok: database, app: 'Billerboard', date: localDate(), database });
+  res.status(database ? 200 : 500).json({
+    ok: database,
+    app: 'Billerboard',
+    version: APP_VERSION,
+    commit: (process.env.RENDER_GIT_COMMIT || '').slice(0, 7) || null,
+    date: localDate(),
+    database,
+  });
 });
 
 /* ----------------------- public read-only rate feed --------------------- */
