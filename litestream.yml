@@ -1,0 +1,18 @@
+# Billerboard hosted backup configuration (Litestream v0.5+).
+#
+# Litestream streams every SQLite change to an S3-compatible bucket. On a free
+# host the local filesystem is wiped on restart, so Litestream restores the
+# latest copy before the app starts.
+#
+# Values come from environment variables set in the Render dashboard:
+#   LITESTREAM_BUCKET            Backblaze B2 bucket name
+#   LITESTREAM_S3_ENDPOINT       e.g. s3.us-west-004.backblazeb2.com
+#   LITESTREAM_ACCESS_KEY_ID     B2 application key ID
+#   LITESTREAM_SECRET_ACCESS_KEY B2 application key
+#
+# Litestream expands ${VARS} automatically in this file.
+
+dbs:
+  - path: data/billerboard.db
+    replica:
+      url: s3://${LITESTREAM_BUCKET}/billerboard

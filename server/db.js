@@ -360,6 +360,9 @@ const DEFAULT_ITEMS = [
 function init() {
   fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
   db = new DatabaseSync(DB_FILE);
+  // WAL mode is required by Litestream (hosted backups) and gives better
+  // read concurrency for the local app as well.
+  db.exec('PRAGMA journal_mode = WAL;');
   db.exec(SCHEMA);
 }
 

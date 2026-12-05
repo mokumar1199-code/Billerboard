@@ -1,0 +1,231 @@
+# Put Billerboard online — free private beta
+
+This guide takes you from "code is on GitHub" to a working web address like
+`https://billerboard.onrender.com`.
+
+**Cost:** ₹0. No credit card is needed for either service.
+**What you will create:** a Render account (runs the app) and a Backblaze B2 account
+(private backup for the database).
+
+> **Never paste passwords or keys into chat.** You will paste the four values into the
+> Render dashboard. I only need to know *that* you finished a step.
+
+---
+
+## Why two services?
+
+Render's free web service has a **temporary disk**. Every deploy or restart wipes local
+files, including a SQLite database. To keep invoices safe, the app runs under
+**Litestream**, which copies every database change to a private **Backblaze B2** bucket
+within about a second. When Render restarts, Litestream restores the latest copy before
+the app starts.
+
+```
+Browser → Render (Billerboard + SQLite) → Litestream → Backblaze B2 (private backup)
+```
+
+B2's first **10 GB** is free forever and needs no card. A jewellery store's database is
+tiny (a few MB even after years of invoices).
+
+---
+
+## Part A — Create the private backup bucket
+
+### A1. Create a Backblaze account
+
+1. Open <https://www.backblaze.com/sign-up/cloud-storage>.
+2. Enter your email and a password. **No card is required.**
+3. Verify your email if asked.
+4. If Backblaze asks what you want to use, choose **B2 Cloud Storage**.
+
+### A2. Create a bucket
+
+1. In the left menu, click **B2 Cloud Storage → Buckets**.
+2. Click **Create a Bucket**.
+3. **Bucket Unique Name:** something only you would pick, for example
+   `billerboard-backups-mohit-2026`. Bucket names are global, so add a number if it is taken.
+4. **Files in Bucket are:** **Private**.
+5. **Default Encryption:** leave **Disabled** (Litestream's connection is already encrypted).
+6. **Region:** choose the one closest to India, for example `us-west-004` or
+   `ap-southeast-001` if offered.
+7. Click **Create a Bucket**.
+
+### A3. Find the S3 endpoint
+
+1. Open the bucket you just created.
+2. On the bucket page, find **Endpoint** (sometimes under "Bucket Settings").
+3. Copy the value. It looks like:
+
+   ```
+   s3.us-west-004.backblazeb2.com
+   ```
+
+   The `us-west-004` part is the region. Keep the whole endpoint.
+
+### A4. Create an application key
+
+1. In the left menu, click **Application Keys**.
+2. Click **Add a New Application Key**.
+3. **Name of Key:** `billerboard-litestream`.
+4. **Allow access to Bucket(s):** choose the bucket from A2.
+5. **Type of Access:** **Read and Write**.
+6. Leave **File name prefix** and **Duration** empty/default.
+7. Click **Create New Key**.
+8. Copy these two values **now** — the secret is shown only once:
+
+   | Value | Looks like | Goes into Render as |
+   |---|---|---|
+   | **keyID** | `005a1b2c3d4e5f6...` | `LITESTREAM_ACCESS_KEY_ID` |
+   | **applicationKey** | `K005abc123...` (long) | `LITESTREAM_SECRET_ACCESS_KEY` |
+
+   Also note:
+   - Bucket name → `LITESTREAM_BUCKET`
+   - Endpoint → `LITESTREAM_S3_ENDPOINT`
+
+**Done when:** you have all four values written down privately.
+
+---
+
+## Part B — Deploy on Render
+
+### B1. Create the Render account
+
+1. Open <https://render.com>.
+2. Click **Get Started** → **GitHub**.
+3. Authorize Render to read your GitHub account.
+4. Choose the **Free** plan if asked. **No card is required.**
+
+### B2. Create the service from the repository
+
+The repository already contains `render.yaml`, so Render can create everything at once.
+
+1. In the Render dashboard, click **New +** (top right).
+2. Choose **Blueprint**.
+3. Connect the **Billerboard** repository (`mokumar1199-code/Billerboard`).
+4. Click **Apply** / **Create Blueprint**.
+5. Render shows a service named **billerboard**. It asks for the four environment values.
+   Paste the values from Part A:
+
+   | Key | Value |
+   |---|---|
+   | `LITESTREAM_BUCKET` | your bucket name |
+   | `LITESTREAM_S3_ENDPOINT` | `s3.us-west-004.backblazeb2.com` (your endpoint) |
+   | `LITESTREAM_ACCESS_KEY_ID` | the **keyID** |
+   | `LITESTREAM_SECRET_ACCESS_KEY` | the **applicationKey** |
+
+6. Click **Deploy** / **Apply**.
+
+Render will now:
+
+- install Node 24 and the app's dependencies,
+- download the Litestream backup agent (checksum-verified),
+- start the app with continuous backups.
+
+The first build takes about **5–10 minutes**. You can watch the **Logs** tab.
+
+**Done when:** the log shows:
+
+```
+Billerboard MVP running at http://localhost:...
+```
+
+and the service status is **Live**.
+
+### B3. Open your web address
+
+At the top of the service page, copy the URL that looks like:
+
+```
+https://billerboard-xxxx.onrender.com
+```
+
+Open it. You should see the Billerboard login page. This is the address you can share
+with beta testers.
+
+> **First visit after a quiet period:** Render's free plan sleeps after 15 idle minutes.
+> The first request can take up to about a minute while the app and its database wake up.
+> That is normal for the free tier.
+
+---
+
+## Part C — Verify the live app (5 minutes)
+
+1. Click **Create account**.
+2. Enter your name, shop name, email and a password (8+ characters).
+3. Fill **Store Settings** (shop name, address, state code, GSTIN, invoice prefix,
+   signatory) and click **Save**.
+4. Open **Items & Rates**, enter your base gold 24K and silver 999 rates, and click
+   **Save base rates**.
+5. Create a customer and a test **GST invoice**.
+6. Open **GST Reports** and download the PDF/Excel to confirm exports work.
+
+Then confirm the backup is running:
+
+1. In Render, open the **Logs** tab.
+2. You should see lines containing `replicating to` and `s3`.
+3. In Backblaze, open the bucket. After a few seconds you should see a `billerboard/`
+   folder with backup files inside.
+
+---
+
+## Part D — How updates work
+
+1. I push changes to the GitHub repository (or you upload them).
+2. Render detects the push and redeploys automatically.
+3. On startup, Litestream restores the latest database from B2 **before** the new code
+   runs, so invoices survive the deploy.
+
+Nothing is stored only on Render's temporary disk.
+
+---
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Build fails at "Litestream download checksum failed" | Rare download corruption | In Render, click **Manual Deploy → Clear build cache & deploy** |
+| Log says `LITESTREAM_BUCKET is not set` | Environment variable missing | Render → service → **Environment** → add it, then redeploy |
+| Log says `Access Denied` / `403` from B2 | Wrong key, wrong bucket, or key not limited to this bucket | Recreate the application key with **Read and Write** on the correct bucket |
+| Log says `no such host` / DNS error | Wrong endpoint | Copy the endpoint from the bucket page exactly, e.g. `s3.us-west-004.backblazeb2.com` |
+| Health check fails / `database: false` | Database could not restore | Open **Logs**; verify the four values, then **Manual Deploy** |
+| Site takes ~1 minute on first visit | Render free sleeps when idle | Expected on the free plan; keep the tab open or use a free uptime pinger |
+| "Cannot GET /" | Still building | Wait for status **Live** and refresh |
+| Invoice disappears after a restart | Litestream not configured | Check the four env values and that the log shows `replicating to` |
+
+### Getting a raw copy of the database
+
+The B2 bucket contains Litestream's incremental backup files, not a plain `.db` file.
+To export a plain copy, run this on a computer with the Litestream binary:
+
+```bash
+export LITESTREAM_ACCESS_KEY_ID='...'
+export LITESTREAM_SECRET_ACCESS_KEY='...'
+export LITESTREAM_S3_ENDPOINT='s3.us-west-004.backblazeb2.com'
+litestream restore -o billerboard-backup.db "s3://YOUR_BUCKET/billerboard"
+```
+
+Ask me and I can walk you through it.
+
+---
+
+## Limits and rules of the free beta
+
+- **One instance only.** Do not increase the instance count while using SQLite; two
+  copies writing the same file would corrupt data. Render's free plan is one instance.
+- **10 GB backup limit.** Far more than a jewellery store will use for years.
+- **15-minute sleep.** The app sleeps when nobody uses it. The first visit is slower.
+- **No card, no auto-charge.** Both services stay on their free plans unless you
+  explicitly upgrade them.
+- **Private beta only.** Before a public/paid launch, wire transactional email, add rate
+  limiting and a privacy policy, and have your CA review the GST output.
+
+---
+
+## What I need from you when you finish
+
+Reply with:
+
+1. "B2 done" once the bucket and key exist (do **not** send the key values).
+2. "Render deployed" and the live URL.
+
+I will then test the live URL end-to-end and check the backup/restore path with you.

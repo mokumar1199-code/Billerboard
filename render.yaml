@@ -1,0 +1,31 @@
+# Render Blueprint for Billerboard.
+#
+# In Render: New + -> Blueprint -> connect the GitHub repo -> Apply.
+# Render will ask for the four LITESTREAM_* values (from Backblaze B2).
+#
+# Why Litestream: Render's free web service has an ephemeral filesystem.
+# Litestream keeps a live copy of the SQLite database in Backblaze B2 and
+# restores it automatically whenever Render restarts the service.
+
+services:
+  - type: web
+    name: billerboard
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    autoDeploy: true
+    buildCommand: npm ci && bash scripts/install-litestream.sh
+    startCommand: bash scripts/start-render.sh
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: LITESTREAM_BUCKET
+        sync: false
+      - key: LITESTREAM_S3_ENDPOINT
+        sync: false
+      - key: LITESTREAM_ACCESS_KEY_ID
+        sync: false
+      - key: LITESTREAM_SECRET_ACCESS_KEY
+        sync: false

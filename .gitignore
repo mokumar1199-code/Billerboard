@@ -4,7 +4,12 @@ node_modules/
 *.log
 data/*.db
 data/*.db.tmp
+data/*.db-wal
+data/*.db-shm
+data/*.db-journal
 data/backups/
 !data/.gitkeep
 
 .tools/
+litestream
+.litestream/

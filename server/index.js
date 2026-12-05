@@ -319,8 +319,14 @@ app.post('/api/auth/password-reset/request', (req, res) => {
   const token = db.createToken();
   db.run('INSERT INTO email_tokens (user_id, token_type, token_hash, expires_at, created_at) VALUES (?,?,?,?,?)',
     [user.id, 'reset', db.hashSecret(token), new Date(Date.now() + 60 * 60 * 1000).toISOString(), db.now()]);
-  // MVP: returns token to support private-beta testing. Production: email it instead.
-  res.json({ ok: true, message: 'Reset token created.', dev_token: token });
+  const payload = { ok: true, message: 'If the email exists, a reset link has been created.' };
+  // Never expose the reset token on the hosted service. Local development keeps
+  // it so the flow can be tested before transactional email is wired up.
+  if (process.env.NODE_ENV !== 'production') {
+    payload.message = 'Reset token created (development only).';
+    payload.dev_token = token;
+  }
+  res.json(payload);
 });
 
 app.post('/api/auth/password-reset/confirm', (req, res) => {
@@ -338,7 +344,11 @@ app.post('/api/auth/password-reset/confirm', (req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/health', (req, res) => res.json({ ok: true, app: 'Billerboard', date: localDate() }));
+app.get('/api/health', (req, res) => {
+  let database = false;
+  try { database = Number(db.get('SELECT 1 AS ok')?.ok) === 1; } catch { /* reported below */ }
+  res.status(database ? 200 : 500).json({ ok: database, app: 'Billerboard', date: localDate(), database });
+});
 
 /* ----------------------- public read-only rate feed --------------------- */
 /* No auth, no customer data, no write access. Safe to mirror into the

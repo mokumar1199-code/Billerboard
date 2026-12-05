@@ -6,9 +6,10 @@ Billerboard is a multi-tenant jewellery-billing web app. Any store can sign up w
 email and password, set up its own shop details, and then create GST invoices, receipt
 vouchers, and reports — completely separate from every other store.
 
-This is the **SaaS MVP** and it runs **100% locally** for development. It needs no
-internet, no Docker and no external database. The only local requirement is **Node.js
-22.5 or newer** (it uses Node's built-in SQLite driver).
+This is the **SaaS MVP**. It runs **100% locally** for development with no internet, no
+Docker and no external database, and it can also run as a **free private beta** on Render
+with the SQLite file continuously backed up to Backblaze B2 by Litestream. The only local
+requirement is **Node.js 24 or newer** (it uses Node's built-in SQLite driver).
 
 ---
 
@@ -29,7 +30,7 @@ internet, no Docker and no external database. The only local requirement is **No
 | Audit | Basic audit log table for settings/invoice/rate actions |
 
 **Not in this MVP (deliberately):** staff invitations by email, multi-store per user,
-payments/subscriptions, object storage, hosted Postgres, email delivery for reset links.
+payments/subscriptions, customer-facing file uploads, transactional email for reset links.
 
 ### Rate portal and MOJERAZZ sync
 
@@ -83,7 +84,7 @@ You can also double-click **`start.command`** (macOS) inside the `billerboard` f
 2. Enter your name, shop name, email and a password (8+ characters).
 3. You are logged in as **owner** and taken to **Store Settings**.
 4. Fill in shop name, address, state code, GSTIN, invoice prefix and signatory.
-5. Go to **Items & Rates**, enter today's gold/silver rates and click **Save today's rates**.
+5. Go to **Items & Rates**, enter the base gold 24K / silver 999 rates and click **Save base rates**.
 
 You are ready to bill.
 
@@ -133,7 +134,7 @@ The next financial year starts again at `0001`. Editing an invoice keeps its num
 npm test
 ```
 
-Expected: **18 passing**. Tests use a throwaway database in your temp folder and an
+Expected: **20 passing**. Tests use a throwaway database in your temp folder and an
 in-process server, so they never touch your real data.
 
 ---
@@ -154,11 +155,17 @@ billerboard/
 │   ├── css/app.css
 │   └── js/app.js         # Single-page UI (vanilla JS, no build step)
 ├── tests/api.test.js     # Automated API tests
+├── scripts/
+│   ├── install-litestream.sh  # Downloads the backup agent on Render
+│   └── start-render.sh        # Restores the DB, then starts the app
 ├── docs/
-│   ├── POSTGRES_SCHEMA.sql   # Target hosted database schema
+│   ├── DEPLOY_RENDER.md      # Free hosted beta, step by step
+│   ├── POSTGRES_SCHEMA.sql   # Optional future Postgres schema
 │   ├── LAUNCH_CHECKLIST.md   # What is done and what only you can do
 │   └── PUSH_TO_GITHUB.md     # Step-by-step GitHub upload for non-technical users
 ├── data/                 # Local SQLite database (git-ignored)
+├── litestream.yml        # Continuous backup configuration
+├── render.yaml           # One-click Render blueprint
 ├── start.command         # Double-click launcher for macOS
 ├── .env.example
 └── package.json
@@ -166,11 +173,34 @@ billerboard/
 
 ---
 
+## Host it (free private beta)
+
+The repository includes everything needed for a **free** Render deployment:
+
+- `render.yaml` creates the web service.
+- `scripts/install-litestream.sh` downloads Litestream during the build.
+- `scripts/start-render.sh` restores the latest database backup, then starts the app.
+- `litestream.yml` streams every change to a private Backblaze B2 bucket.
+- `.node-version` pins Node 24 (needed for the built-in SQLite driver).
+
+The full walkthrough is in **`docs/DEPLOY_RENDER.md`**. Backblaze B2's first 10 GB is
+free and asks for no credit card, and Render's free web plan asks for no card either.
+Render free services sleep after 15 idle minutes, so the first visit after a quiet
+period can take up to a minute.
+
+---
+
 ## Data and backups
 
-- Local database: `data/billerboard.db` (SQLite, one file).
-- Copy that file to back up. It is git-ignored so customer data is never committed.
-- On the hosted version this becomes managed PostgreSQL + backups.
+- Local database: `data/billerboard.db` (SQLite, WAL mode, one file plus temporary
+  `-wal` / `-shm` files while the app runs).
+- To back it up locally, stop the app and copy `data/billerboard.db` somewhere safe.
+  It is git-ignored so customer data is never committed.
+- On the hosted beta, Litestream streams every change to a **private Backblaze B2
+  bucket** and restores the latest copy automatically when Render restarts the service.
+  B2's first 10 GB is free.
+- A free host runs one instance. Do not scale the hosted service to multiple instances
+  while it uses a single SQLite file.
 
 ---
 
@@ -180,22 +210,25 @@ billerboard/
 - Session tokens are random 256-bit values; only their SHA-256 hash is stored.
 - Cookies are `httpOnly`, `sameSite=lax`, and `secure` when `NODE_ENV=production`.
 - No query runs without an `org_id` from the logged-in membership.
-- **Before public launch:** switch password reset from returning a dev token to sending
-  email, add rate limiting / CSRF/secure headers, and run a security review.
+- **Before public launch:** wire transactional email for password resets (production
+  deliberately does **not** return the reset token in the API response), add rate limiting
+  and CSRF/secure headers, and run a security review.
 
 ---
 
 ## Going to production (the short version)
 
-The MVP stores data in SQLite for zero-setup development. A public SaaS should move to
-PostgreSQL and a proper host. `docs/POSTGRES_SCHEMA.sql` contains the target schema.
+The **free private beta** is already prepared: Render runs the app, and Litestream keeps
+a durable copy of the SQLite database in Backblaze B2. Follow `docs/DEPLOY_RENDER.md`.
 
-1. Create a GitHub repository named **Billerboard** and push this folder.
-2. Create a free hosted Postgres (Neon / Supabase / Railway).
-3. Create a free app host (Render / Railway / Fly.io) and connect the repo.
-4. Add environment variables and a custom domain.
-5. Create a free transactional email account (Resend / Brevo) for reset links.
-6. Get a CA/legal review of the GST output and publish privacy/terms pages.
+Before a **public paid** launch:
+
+1. Wire transactional email (Resend / Brevo) for password resets and staff invites.
+2. Add rate limiting, CSRF/secure headers and email verification.
+3. Move to managed PostgreSQL when you outgrow a single SQLite instance;
+   `docs/POSTGRES_SCHEMA.sql` is a starting point.
+4. Add a custom domain, privacy policy and terms.
+5. Get a CA/legal review of the GST output.
 
 `docs/LAUNCH_CHECKLIST.md` turns this into a one-question-at-a-time checklist.
 

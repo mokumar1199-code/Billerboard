@@ -16,7 +16,7 @@ for candidate in "$PWD/.tools/node/bin" "../jewellery-billing/.tools/node/bin" "
 done
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "Node.js 22.5 or newer is required."
+  echo "Node.js 24 or newer is required."
   echo "Install it from https://nodejs.org and run this again."
   read -n 1 -s -r -p "Press any key to close…"
   exit 1

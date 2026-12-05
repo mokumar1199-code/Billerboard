@@ -83,6 +83,8 @@ after(() => {
   if (server) server.close();
   try { fs.unlinkSync(dbFile); } catch { /* ignore */ }
   try { fs.unlinkSync(dbFile + '.tmp'); } catch { /* ignore */ }
+  try { fs.unlinkSync(dbFile + '-wal'); } catch { /* ignore */ }
+  try { fs.unlinkSync(dbFile + '-shm'); } catch { /* ignore */ }
   try { fs.rmSync(siteDir, { recursive: true, force: true }); } catch { /* ignore */ }
 });
 
