@@ -6,7 +6,7 @@ set -euo pipefail
 VERSION="${LITESTREAM_VERSION:-0.5.19}"
 
 case "$(uname -m)" in
-  x86_64 | amd64) ARCH=amd64 ;;
+  x86_64 | amd64) ARCH=x86_64 ;;
   aarch64 | arm64) ARCH=arm64 ;;
   *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
 esac
