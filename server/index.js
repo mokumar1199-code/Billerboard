@@ -21,6 +21,7 @@ const os = require('os');
 const db = require('./db');
 const gst = require('./lib/gst');
 const { invoicePDF, receiptVoucherPDF, gstReportPDF, gstExcel, gstJson } = require('./lib/exports');
+const { securityHeaders, rateLimit } = require('./lib/security');
 const { version: APP_VERSION } = require('../package.json');
 
 const app = express();
@@ -28,6 +29,7 @@ const PORT = Number(process.env.PORT || 3300);
 const COOKIE = 'bb_session';
 
 app.set('trust proxy', 1);
+app.use(securityHeaders);
 app.use(express.json({ limit: '3mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
@@ -272,7 +274,16 @@ function reportData(orgId, from, to) {
 
 /* ------------------------------- auth APIs ------------------------------ */
 
-app.post('/api/auth/signup', (req, res) => {
+// Throttle credential guessing and mass signups. Generous enough for real
+// users, low enough to make scripted abuse slow.
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 60 });
+const signupLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 20,
+  message: 'Too many accounts created from this connection. Please try again later.',
+});
+
+app.post('/api/auth/signup', authLimiter, signupLimiter, (req, res) => {
   try {
     const b = req.body || {};
     if (clean(b.password).length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
@@ -284,7 +295,7 @@ app.post('/api/auth/signup', (req, res) => {
   } catch (e) { sendError(res, e, 409); }
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', authLimiter, (req, res) => {
   try {
     const b = req.body || {};
     const user = db.get('SELECT * FROM users WHERE email_normalized=?', [lower(b.email)]);
@@ -314,7 +325,7 @@ app.get('/api/auth/me', (req, res) => {
   res.json({ user, organizations: orgs });
 });
 
-app.post('/api/auth/password-reset/request', (req, res) => {
+app.post('/api/auth/password-reset/request', authLimiter, (req, res) => {
   const user = db.get('SELECT * FROM users WHERE email_normalized=?', [lower(req.body?.email)]);
   if (!user) return res.json({ ok: true, message: 'If the email exists, a reset link has been created.' });
   const token = db.createToken();
@@ -330,7 +341,7 @@ app.post('/api/auth/password-reset/request', (req, res) => {
   res.json(payload);
 });
 
-app.post('/api/auth/password-reset/confirm', (req, res) => {
+app.post('/api/auth/password-reset/confirm', authLimiter, (req, res) => {
   const b = req.body || {};
   if (clean(b.password).length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
   const row = db.get(`SELECT * FROM email_tokens WHERE token_hash=? AND token_type='reset' AND used_at IS NULL AND expires_at > ?`,

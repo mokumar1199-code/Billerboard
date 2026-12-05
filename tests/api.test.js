@@ -129,6 +129,32 @@ test('unauthenticated API access is blocked and health works', async () => {
   const health = await anon.req('GET', '/api/health');
   assert.equal(health.status, 200);
   assert.equal(health.data.app, 'Billerboard');
+  assert.equal(health.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(health.headers.get('x-frame-options'), 'DENY');
+  assert.match(health.headers.get('content-security-policy') || '', /default-src 'self'/);
+  assert.match(health.headers.get('content-security-policy') || '', /frame-ancestors 'none'/);
+});
+
+test('rate limiter blocks requests above the limit', () => {
+  const { rateLimit } = require('../server/lib/security');
+  const limiter = rateLimit({ windowMs: 60_000, max: 2 });
+  const run = () => {
+    const res = {
+      headers: {},
+      setHeader(name, value) { this.headers[name] = value; },
+      status(code) { this.code = code; return this; },
+      json(body) { this.body = body; return this; },
+    };
+    let nextCalled = false;
+    limiter({ ip: '203.0.113.9' }, res, () => { nextCalled = true; });
+    return { res, nextCalled };
+  };
+  assert.equal(run().nextCalled, true);
+  assert.equal(run().nextCalled, true);
+  const blocked = run();
+  assert.equal(blocked.nextCalled, false);
+  assert.equal(blocked.res.code, 429);
+  assert.equal(blocked.res.headers['RateLimit-Remaining'], '0');
 });
 
 test('login works and me lists the organisation', async () => {

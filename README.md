@@ -2,6 +2,8 @@
 
 **Jewellery billing for every store — private beta.**
 
+**Live beta:** <https://billerboard.onrender.com>
+
 Billerboard is a multi-tenant jewellery-billing web app. Any store can sign up with an
 email and password, set up its own shop details, and then create GST invoices, receipt
 vouchers, and reports — completely separate from every other store.
