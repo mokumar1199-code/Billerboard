@@ -18,6 +18,9 @@ if (!keyId || !appKey) {
   process.exit(1);
 }
 
+const { createHash } = require('node:crypto');
+const sha12 = (value) => createHash('sha256').update(value).digest('hex').slice(0, 12);
+
 const basic = 'Basic ' + Buffer.from(`${keyId}:${appKey}`).toString('base64');
 
 (async () => {
@@ -36,6 +39,8 @@ const basic = 'Basic ' + Buffer.from(`${keyId}:${appKey}`).toString('base64');
   const auth = JSON.parse(authText);
   console.log('AUTH OK');
   console.log(`keyID length: ${keyId.length} characters`);
+  console.log(`keyID sha256: ${sha12(keyId)}`);
+  console.log(`applicationKey sha256: ${sha12(appKey)}`);
 
   const listRes = await fetch(`${auth.apiUrl}/b2api/v2/b2_list_buckets`, {
     method: 'POST',
