@@ -31,17 +31,10 @@ if [ -z "${LITESTREAM_S3_REGION:-}" ]; then
   exit 1
 fi
 
-# Safe startup fingerprint: never prints the secret, only lengths/prefixes.
+# Safe startup summary: prints configuration shape, never secret values.
 KEY_ID="${LITESTREAM_ACCESS_KEY_ID:-}"
 SECRET="${LITESTREAM_SECRET_ACCESS_KEY:-}"
-hash12() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    printf %s "$1" | sha256sum | cut -c1-12
-  else
-    printf %s "$1" | shasum -a 256 | cut -c1-12
-  fi
-}
-echo "Backup config: endpoint=${LITESTREAM_S3_ENDPOINT:-<unset>} region=${LITESTREAM_S3_REGION:-<unset>} bucket=${LITESTREAM_BUCKET} keyid_len=${#KEY_ID} keyid_prefix=${KEY_ID:0:3} secret_len=${#SECRET} keyid_sha=$(hash12 "$KEY_ID") secret_sha=$(hash12 "$SECRET") aws_keyid_set=${AWS_ACCESS_KEY_ID:+yes} aws_secret_set=${AWS_SECRET_ACCESS_KEY:+yes}"
+echo "Backup config: endpoint=${LITESTREAM_S3_ENDPOINT} region=${LITESTREAM_S3_REGION} bucket=${LITESTREAM_BUCKET} keyid_len=${#KEY_ID} secret_len=${#SECRET}"
 
 exec ./litestream replicate \
   -config ./litestream.yml \

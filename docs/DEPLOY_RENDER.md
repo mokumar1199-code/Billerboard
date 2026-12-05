@@ -62,6 +62,9 @@ tiny (a few MB even after years of invoices).
 
    The `us-west-004` part is the region. Keep the whole endpoint.
 
+   > You only paste the endpoint into Render. The start script derives the region
+   > (`us-west-004` in this example) automatically.
+
 ### A4. Create an application key
 
 1. In the left menu, click **Application Keys**.
@@ -83,6 +86,10 @@ tiny (a few MB even after years of invoices).
    - Endpoint → `LITESTREAM_S3_ENDPOINT`
 
 **Done when:** you have all four values written down privately.
+
+**Check the key before Render:** double-click `check-backblaze.command` in the
+repository folder and paste the keyID and applicationKey when asked. It must print
+`AUTH OK` and list your bucket. The secret is hidden while you type and never printed.
 
 ---
 
@@ -113,7 +120,10 @@ The repository already contains `render.yaml`, so Render can create everything a
    | `LITESTREAM_ACCESS_KEY_ID` | the **keyID** |
    | `LITESTREAM_SECRET_ACCESS_KEY` | the **applicationKey** |
 
-6. Click **Deploy** / **Apply**.
+   > The region is derived from the endpoint automatically. Do not add a region variable.
+
+6. Click **Deploy** / **Apply**. Paste values by **field name**, not by the order above;
+   Render may show the fields in a different order.
 
 Render will now:
 
@@ -126,6 +136,8 @@ The first build takes about **5–10 minutes**. You can watch the **Logs** tab.
 **Done when:** the log shows:
 
 ```
+Backup config: endpoint=... region=... bucket=...
+replicating to ... type=s3
 Billerboard MVP running at http://localhost:...
 ```
 
@@ -186,6 +198,7 @@ Nothing is stored only on Render's temporary disk.
 | Build fails at "Litestream download checksum failed" | Rare download corruption | In Render, click **Manual Deploy → Clear build cache & deploy** |
 | Log says `LITESTREAM_BUCKET is not set` | Environment variable missing | Render → service → **Environment** → add it, then redeploy |
 | Log says `Access Denied` / `403` from B2 | Wrong key, wrong bucket, or key not limited to this bucket | Recreate the application key with **Read and Write** on the correct bucket |
+| Log says `InvalidAccessKeyId` from B2 | Endpoint or region is wrong (B2 rejects keys sent to another region) | Copy the endpoint from the bucket page exactly, e.g. `s3.us-west-004.backblazeb2.com`; the start script derives the region from it. Also run `check-backblaze.command` to confirm the key. |
 | Log says `no such host` / DNS error | Wrong endpoint | Copy the endpoint from the bucket page exactly, e.g. `s3.us-west-004.backblazeb2.com` |
 | Health check fails / `database: false` | Database could not restore | Open **Logs**; verify the four values, then **Manual Deploy** |
 | Site takes ~1 minute on first visit | Render free sleeps when idle | Expected on the free plan; keep the tab open or use a free uptime pinger |
@@ -200,8 +213,8 @@ To export a plain copy, run this on a computer with the Litestream binary:
 ```bash
 export LITESTREAM_ACCESS_KEY_ID='...'
 export LITESTREAM_SECRET_ACCESS_KEY='...'
-export LITESTREAM_S3_ENDPOINT='s3.us-west-004.backblazeb2.com'
-litestream restore -o billerboard-backup.db "s3://YOUR_BUCKET/billerboard"
+litestream restore -o billerboard-backup.db \
+  "s3://YOUR_BUCKET/billerboard?endpoint=s3.us-west-004.backblazeb2.com&region=us-west-004"
 ```
 
 Ask me and I can walk you through it.
