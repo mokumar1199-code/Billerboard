@@ -190,7 +190,11 @@ The app is ready to send reset emails; it just needs a sending account.
    verification email and click the link.
 3. Create an API key: **SMTP & API → API Keys → Generate a new API key**.
    Copy it — Brevo may show it only once.
-4. In Render → **billerboard** → **Environment**, add:
+4. Before Render, double-click **`check-email.command`** in the repository folder.
+   Paste the verified sender address and the API key when asked. It must print
+   `AUTH OK`, `Sender verified` and `TEST EMAIL SENT`. The key is hidden while you
+   type and never printed or saved.
+5. In Render → **billerboard** → **Environment**, add:
 
    | Key | Value |
    |---|---|

@@ -63,13 +63,15 @@ needs a sending account.
 2. Verify your sending address: **Senders, Domains & Dedicated IPs → Senders →
    Add a sender**, then click the link in the verification email.
 3. Create an API key: **SMTP & API → API Keys → Generate a new API key**.
-4. In Render → **billerboard** → **Environment**, add:
+4. Double-click **`check-email.command`** and paste the sender address and API key.
+   It must print `AUTH OK`, `Sender verified` and `TEST EMAIL SENT`.
+5. In Render → **billerboard** → **Environment**, add:
    - `APP_BASE_URL` = `https://billerboard.onrender.com`
    - `MAIL_FROM` = your verified sender address
    - `MAIL_FROM_NAME` = `Billerboard`
    - `BREVO_API_KEY` = the API key (paste it here, never into chat)
-5. Save. Render redeploys. `/api/health` should show `"email":true`.
-6. Log out, click **Forgot password?**, and confirm the email arrives and the link
+6. Save. Render redeploys. `/api/health` should show `"email":true`.
+7. Log out, click **Forgot password?**, and confirm the email arrives and the link
    opens the **Choose a new password** screen.
 
 **Done when:** a password-reset email actually arrives in a test inbox.
