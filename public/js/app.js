@@ -5,7 +5,7 @@
   const root = document.getElementById('root');
   const S = {
     user: null, orgs: [], org: null, settings: null, view: 'dashboard',
-    authMode: 'login', resetToken: null, sub: 'list', editId: null, flash: null,
+    authMode: 'login', resetToken: null, emailEnabled: false, sub: 'list', editId: null, flash: null,
     filters: { invFrom: '', invTo: '', invQ: '', vFrom: '', vTo: '', rFrom: '', rTo: '' },
     customers: [], items: [], rates: [], invoice: null,
     invoiceLines: [], voucher: null,
@@ -59,6 +59,7 @@
     const signup = S.authMode === 'signup';
     const forgot = S.authMode === 'forgot';
     const reset = S.authMode === 'reset';
+    const canReset = S.emailEnabled;
 
     let body = '';
     if (forgot) {
@@ -95,7 +96,7 @@
           <label>Email address *</label><input id="aEmail" type="email" required placeholder="you@example.com" autocomplete="email" />
           <div style="display:flex;justify-content:space-between;align-items:baseline">
             <label>Password *</label>
-            ${signup ? '' : '<button type="button" class="linkbtn" id="forgotBtn">Forgot password?</button>'}
+            ${signup || !canReset ? '' : '<button type="button" class="linkbtn" id="forgotBtn">Forgot password?</button>'}
           </div>
           <input id="aPass" type="password" required minlength="8" placeholder="At least 8 characters" autocomplete="${signup ? 'new-password' : 'current-password'}" />
           ${signup ? '<p class="hint">You will be the owner of this store. You can add staff later.</p>' : ''}
@@ -984,6 +985,10 @@
 
   (async function start() {
     try {
+      try {
+        const health = await fetch('/api/health').then((r) => r.json());
+        S.emailEnabled = !!health.email;
+      } catch { /* password reset link stays hidden */ }
       const resetToken = new URLSearchParams(location.search).get('reset');
       if (resetToken) {
         S.resetToken = resetToken;
